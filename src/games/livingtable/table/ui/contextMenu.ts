@@ -23,6 +23,8 @@ import type { OverlayCtx } from "./overlayCtx";
     rows: HTMLElement[];
     focus: number;
     openedAt: number;
+    /** A press began on the menu itself. The click a finger makes as it lifts from the long press that opened the menu has none, and picks nothing. */
+    pressed: boolean;
     prevFocus: Element | null;
     off: () => void;
     /** What was typed in the text line, kept across a redraw (the window resizing under an open menu). */
@@ -257,7 +259,19 @@ export function installContextMenu(oc: OverlayCtx): void {
     node.dataset.ltoMenu = "";
     node.setAttribute("role", "menu");
     node.setAttribute("aria-label", mopts.title ?? "Actions");
-    const m: MenuState = { at: { x: at.x, y: at.y }, entries: list, onPick, title: mopts.title, avoid: mopts.avoid, node, rows: [], focus: 0, openedAt: performance.now(), prevFocus: document.activeElement, off: () => {} };
+    const m: MenuState = { at: { x: at.x, y: at.y }, entries: list, onPick, title: mopts.title, avoid: mopts.avoid, node, rows: [], focus: 0, openedAt: performance.now(), pressed: false, prevFocus: document.activeElement, off: () => {} };
+    // Before anything in the menu hears of it: a click counts only when its press began here. (A click made by a program, a screen reader's too, has no
+    // press at all and says so: its detail is 0.)
+    node.addEventListener("pointerdown", () => void (m.pressed = true), true);
+    node.addEventListener(
+      "click",
+      (ev) => {
+        if (m.pressed || ev.detail === 0) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+      },
+      true,
+    );
     // The board and the page must not act on what is done in the menu.
     for (const type of ["pointerdown", "mousedown", "click", "dblclick", "contextmenu", "wheel"]) {
       node.addEventListener(type, (ev) => {
