@@ -71,6 +71,40 @@ export const specs = [
   },
 
   {
+    name: "Cancel works at once on a box that was only drawn again (the window was resized, the phone turned)",
+    async run({ newGame, assert }) {
+      const g = await newGame({ server: WITH_SERVER, script: [{ match: /./, reply: JSON.stringify(dmReply()), hold: true }] });
+      const d = g.driver;
+      const page = g.page;
+      await d.ready();
+      await d.quickStart();
+      await d.dismissDialogue();
+      await d.settle();
+      await d.ask("I listen.").catch(() => {});
+      await page.locator("[data-lto-dialogue] [data-lto-cancel]").waitFor({ timeout: T });
+      await page.waitForTimeout(900);
+      // The new button is pressed in the frame it comes up in.
+      await page.evaluate(() => {
+        const old = document.querySelector("[data-lto-cancel]");
+        window.__pressed = false;
+        const look = () => {
+          const now = document.querySelector("[data-lto-dialogue] [data-lto-cancel]");
+          if (now && now !== old) {
+            window.__pressed = true;
+            now.click();
+          } else requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+      });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForFunction(() => window.__pressed, null, { timeout: T });
+      await page.waitForFunction(() => !document.querySelector("[data-lto-dialogue]:not([hidden]) [data-lto-cancel]"), null, { timeout: 4000 });
+      assert.equal(g.platform.calls.length, 1);
+      g.platform.release();
+    },
+  },
+
+  {
     name: "a double click on a suggested move asks the AI once",
     async run({ newGame, assert }) {
       const g = await newGame({ server: WITH_SERVER, script: [{ match: /./, reply: JSON.stringify(dmReply()) }] });
