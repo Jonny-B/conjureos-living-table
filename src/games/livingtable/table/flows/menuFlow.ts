@@ -6,6 +6,7 @@ import { sentenceCase } from "../../menu/labels";
 import { FEET_PER_TILE, activeCombatant, spendActiveAction } from "../../menu/combatRound";
 import { effectiveSpeedFt } from "../../session/combat";
 import { type ContextMenuEntry } from "../ui/overlay";
+import { touchPointer } from "../ui/domKit";
 import { tileDistance } from "../../world/reach";
 import { harvestForToken } from "../../rules/corpses";
 import { DOWN_NOTE, NOT_SEEN, SCENE_KIT, creatureAt, creatureById, creatureLabel, creatureName, heroDown, same, type PlayState, type XY } from "../state";
@@ -255,10 +256,8 @@ export function installMenuFlow(tc: TableCtx): void {
     return !((a.id === "look" || a.id === "search") && p.adventureId && featureAtSquare(p, at));
   }
 
-  /** True where the player's pointer is a finger. */
-  const touch = (): boolean => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
   /** How everything but walking is done, in the side panel's words. */
-  const howToAct = (): string => (touch() ? "Hold a square to talk or act" : "Right click to talk or act");
+  const howToAct = (): string => (touchPointer() ? "Hold a square to talk or act" : "Right click to talk or act");
 
   /**
    * A click on someone or something walks up to it and stops there. This is the note that says how to go on: how to talk to a person, how to
@@ -269,7 +268,7 @@ export function installMenuFlow(tc: TableCtx): void {
     if (sightLevel(p, at) === 0) return null;
     const { target } = contextTargetFor(p, at);
     if (target.kind === "self" || target.kind === "floor") return null;
-    const how = touch() ? "press and hold" : "right click";
+    const how = touchPointer() ? "press and hold" : "right click";
     const name = personNameAt(p, at) ?? target.name;
     if (target.kind === "creature" && !target.creature?.hostile) return `To talk to ${name}, ${how} them.`;
     return `${sentenceCase(how)} ${name} to see what you can do.`;
@@ -366,7 +365,7 @@ export function installMenuFlow(tc: TableCtx): void {
 
   // What the other modules call or read.
   tc.openMenu = openMenu;
-  tc.touch = touch;
+  tc.touch = touchPointer;
   tc.howToAct = howToAct;
   tc.howToActOn = howToActOn;
   tc.spendCost = spendCost;

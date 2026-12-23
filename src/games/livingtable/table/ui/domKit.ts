@@ -35,6 +35,11 @@ export function deviceRatio(): number {
   return typeof window !== "undefined" && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
 }
 
+/** True where the player's pointer is a finger, read each time (a mouse can be plugged in). */
+export function touchPointer(): boolean {
+  return typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+}
+
 let measureCtx: CanvasRenderingContext2D | null | undefined;
 
 /** Width of a line of serif text, for sizing an SVG numeral. Falls back to a rough estimate when there is no canvas. */
