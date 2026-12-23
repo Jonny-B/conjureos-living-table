@@ -115,7 +115,7 @@ export const specs = [
         for (const want of ["look", "search", "hide", "sneak", "ask"]) assert.ok(ids.includes(want), `${style}: the floor menu has ${want} (${ids.join(", ")})`);
         for (const r of m.rows) assert.doesNotMatch(r.label, /Anyone can|passive Perception|Cunning/i, `${style}: ${r.id}: ${r.label}`);
         assert.doesNotMatch(m.text, /Anyone can/i, `${style}: no menu text says "Anyone can"`);
-        assert.equal(row(m, "look").label, "Look closer", `${style}: Look closer has no line under it`);
+        assert.equal(row(m, "look").label, "Look closer, answered by AI", `${style}: Look closer has no line under it, only the AI mark`);
         assert.match(row(m, "hide").label, /^Hide, Stealth [+-]\d+$/, `${style}: Hide shows its plain number`);
         assert.match(row(m, "search").label, /^Search, (Perception|Investigation) [+-]\d+/, `${style}: Search shows its plain number`);
         if (style === "pixel") {

@@ -292,6 +292,7 @@ export function installMenuFlow(tc: TableCtx): void {
       ...(asksAi(p, t, a) ? { ai: true } : {}),
     }));
     entries.push(askEntry(p, t, m.target));
+    tc.menuUsed = true;
     const ts = tc.tileScale();
     // The hero's own square stays in view: the menu opens on a side of the click that does not cover it (unless the click IS the hero).
     const avoid = same(t, p.heroAt) ? undefined : heroRect(p.heroAt, ts);
@@ -367,6 +368,7 @@ export function installMenuFlow(tc: TableCtx): void {
   tc.openMenu = openMenu;
   tc.touch = touchPointer;
   tc.howToAct = howToAct;
+  tc.menuUsed = false;
   tc.howToActOn = howToActOn;
   tc.spendCost = spendCost;
   tc.afterManeuver = afterManeuver;

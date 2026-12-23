@@ -138,7 +138,8 @@ export function installHudWiring(tc: TableCtx): void {
     // The DM's suggested next moves show only while the table is free (they are buttons that act when pressed).
     const options: HudOption[] = free && !tc.busy && !down ? p.options.map((o, i) => ({ id: `opt:${i}`, label: o.label, key: String(i + 1), ai: tc.optionAsksAi(o) })) : [];
     // On a phone the dock is cut to its title, the move left and the hit points; the other lines are for the room beside the board.
-    const short = mine && c ? [`Move ${c.economy.movementRemaining} ft, action ${c.economy.action ? "ready" : "used"}`] : !p.round && !down ? [tc.howToAct()] : [];
+    // One more until the actions menu has been opened: how to open it, because a tap only walks.
+    const short = mine && c ? [`Move ${c.economy.movementRemaining} ft, action ${c.economy.action ? "ready" : "used"}`] : !p.round && !down && !tc.menuUsed ? [tc.howToAct()] : [];
     tc.hud.render({ title, shortTitle, lines, short, condense: true, bars, actions, options });
     // The game menu follows the hero live (hit points, potions, anything the DM hands over, the log, the saves).
     tc.syncGameMenu();

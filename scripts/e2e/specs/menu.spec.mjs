@@ -250,14 +250,27 @@ export const specs = [
   },
 
   {
-    name: "on a phone the side panel is a title and hit points, under about 100 px; beside the board it keeps every line",
+    name: "on a phone the side panel is a title and hit points, under about 100 px (and how to act, until that is known); beside the board it keeps every line",
     async run({ newGame, assert }) {
-      const { g } = await inGame(newGame, { viewport: { width: 390, height: 844 }, hasTouch: true });
+      const { g, d } = await inGame(newGame, { viewport: { width: 390, height: 844 }, hasTouch: true });
       const panel = g.page.locator("[data-lto-hud] .lto-hud-panel");
       assert.equal(await panel.getAttribute("data-condensed"), "true", "the panel is condensed at 390 wide");
+      const height = async () => {
+        const box = await panel.boundingBox();
+        assert.ok(box.height <= 104, `the panel is ${Math.round(box.height)} px tall`);
+      };
+      const words = await panel.locator("[data-hud-lines]").evaluateAll((n) => n.map((x) => [x, ...x.querySelectorAll("[data-text]")].map((e) => e.dataset.text ?? "").join("") || x.textContent).join(" "));
+      assert.match(words, /^\s*(Hold a square|Right click) to talk or act\s*$/, "one line, how to talk and act: no location or armour class");
+      await height();
+      // The menu has been opened: the panel does not go on saying how.
+      const r = await d.heroRect();
+      await g.page.mouse.click(r.x + r.w / 2, r.y + r.h / 2, { button: "right" });
+      await g.page.locator("[data-lto-menu]").waitFor({ timeout: 15000 });
+      await g.page.keyboard.press("Escape");
+      await g.page.mouse.click(r.x + r.w / 2, r.y + r.h * 1.5);
+      await d.settle(500, 15000);
       assert.equal(await panel.locator("[data-hud-lines]").count(), 0, "no location, hint or armour class lines");
-      const box = await panel.boundingBox();
-      assert.ok(box.height <= 104, `the panel is ${Math.round(box.height)} px tall`);
+      await height();
       assert.match(await panel.innerText(), /Mira\s+\d+\/\d+/, "the hero's name (the one typed in the maker) and hit points are there");
       await g.screenshot("hud-condensed-390");
       await g.page.setViewportSize({ width: 1280, height: 900 });
