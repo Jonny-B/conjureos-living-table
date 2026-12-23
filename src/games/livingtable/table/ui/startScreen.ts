@@ -20,8 +20,6 @@ export function installStartScreen(oc: OverlayCtx): void {
     const rooms = startRooms(sopts.sandboxes);
     let stage: WriteStage = "closed";
     let writing: StartWriting | null = null;
-    /** When the card last changed its buttons: a button that has just come up where another was takes no press from the same double click. */
-    let changedAt = -Infinity;
     let cancelFn: (() => void) | undefined;
     let cancelling = false;
     const ta = el("textarea", "lto-ta");
@@ -230,7 +228,7 @@ export function installStartScreen(oc: OverlayCtx): void {
         const yes = oc.sbtn(row, "Yes, write it", "yes", true);
         yes.dataset.ltoYes = "";
         yes.addEventListener("click", (e) => {
-          if (!secondOfDouble(e, changedAt)) step("yes");
+          if (!secondOfDouble(e, oc.clickBefore)) step("yes");
         });
         oc.sbtn(row, "Not yet", "back").addEventListener("click", () => step("back"));
       } else if (writing?.canCancel) {
@@ -239,7 +237,7 @@ export function installStartScreen(oc: OverlayCtx): void {
         cancel.disabled = cancelling;
         cancel.addEventListener("click", (e) => {
           // The second click of "Yes, write it" lands here: it would stop, and lose, what the first one just paid for.
-          if (cancelling || secondOfDouble(e, changedAt)) return;
+          if (cancelling || secondOfDouble(e, oc.clickBefore)) return;
           cancelling = true;
           s.rebuild();
           cancelFn?.();
@@ -271,7 +269,6 @@ export function installStartScreen(oc: OverlayCtx): void {
       if (r.fire || stage !== "form") writeProblems = [];
       if (r.fire) sopts.onWrite(ta.value.trim());
       if (stage === was) return;
-      changedAt = performance.now();
       s.rebuild();
       const target = stage === "form" ? pick("premise") : stage === "confirm" ? pick("back") : stage === "closed" ? pick("ai") : (pick("cancel") ?? pick("ai"));
       target?.focus({ preventScroll: true });

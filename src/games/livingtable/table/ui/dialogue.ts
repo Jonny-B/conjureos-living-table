@@ -119,12 +119,7 @@ export function installDialogue(oc: OverlayCtx): void {
   }
 
   /** The small Cancel button beside the dots: it takes the wait back, and says nothing of money. */
-  /** The question on show and when its Cancel first came up: a box that is drawn again (a resize) is the same question, not a new button. */
-  let waiting: { id: unknown; since: number } | null = null;
-
-  function cancelButton(id: unknown): HTMLButtonElement {
-    if (waiting?.id !== id) waiting = { id, since: performance.now() };
-    const { since } = waiting!;
+  function cancelButton(): HTMLButtonElement {
     const b = el("button", "lto-btn lto-dlg-cancel");
     b.type = "button";
     b.dataset.ltoCancel = "";
@@ -138,9 +133,9 @@ export function installDialogue(oc: OverlayCtx): void {
     }
     // The box itself takes a press to turn its page; this button is not that.
     for (const type of ["pointerdown", "mousedown", "click"]) b.addEventListener(type, (e) => e.stopPropagation());
-    // It comes up under the pointer of whoever just asked: the second click of a double click there is not a change of mind (the question is paid for).
+    // It can come up under the pointer of whoever just asked: the second click of a double click there is not a change of mind (the question is paid for).
     b.addEventListener("click", (e) => {
-      if (!secondOfDouble(e, since)) oc.dmCancel?.();
+      if (!secondOfDouble(e, oc.clickBefore)) oc.dmCancel?.();
     });
     return b;
   }
@@ -179,7 +174,7 @@ export function installDialogue(oc: OverlayCtx): void {
         dots.append(el("i"), el("i"), el("i"));
         if (cancelable) {
           const wait = el("div", "lto-dlg-wait");
-          wait.append(dots, cancelButton(v.id));
+          wait.append(dots, cancelButton());
           oc.dlgBody.replaceChildren(wait);
         } else oc.dlgBody.replaceChildren(dots);
         oc.dlgBody.style.height = "";

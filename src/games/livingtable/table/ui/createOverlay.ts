@@ -4,7 +4,7 @@
 import { pixelText, type PixelRun, type PixelTextOptions } from "./pixelFont";
 import type { Overlay, TextStyle } from "./overlayTypes";
 import { injectStyle } from "./overlayStyle";
-import { el, FRAMES, frameUrl, deviceRatio } from "./domKit";
+import { el, FRAMES, frameUrl, deviceRatio, type ClickSpot } from "./domKit";
 import { buildDefs } from "./numerals";
 import type { FrameKey } from "./overlayTheme";
 import { sizeTier } from "./overlayMath";
@@ -38,6 +38,13 @@ export function createOverlay(host: HTMLElement, initialStyle: TextStyle): Overl
   const uid = String(++uidCounter);
   oc.style = initialStyle;
   oc.destroyed = false;
+  oc.clickBefore = null;
+  let lastClick: ClickSpot | null = null;
+  const noteClick = (e: MouseEvent): void => {
+    oc.clickBefore = lastClick;
+    lastClick = { x: e.clientX, y: e.clientY, at: performance.now() };
+  };
+  document.addEventListener("click", noteClick, true);
   oc.epoch = 0;
   let busy = 0;
 
@@ -341,6 +348,7 @@ export function createOverlay(host: HTMLElement, initialStyle: TextStyle): Overl
     if (oc.loot) oc.closeLoot(oc.loot, false);
     for (const sc of Array.from(oc.screens)) oc.closeScreen(sc);
     oc.destroyed = true;
+    document.removeEventListener("click", noteClick, true);
     ro?.disconnect();
     host.style.removeProperty("--lto-dock");
     host.style.removeProperty("--lto-top-band");
