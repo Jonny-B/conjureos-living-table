@@ -10,7 +10,7 @@
  *  - the catalog binding open() needs for reading saves is its own: it is gone again afterwards, and a window's binding that is
  *    already there is left alone;
  *  - a save that arrives late (another device, after the wait gave up) joins the book the window keeps;
- *  - who is playing is kept as a hash, never as the address, and a second player's device cache is put aside;
+ *  - who is playing is kept as the account's own random tag, never as an address, and a second player's device cache is put aside;
  *  - a window that could not be mounted when Continue was on is remembered: the next open has Continue off, with the saves kept,
  *    and Try again (`resume: false`) does the same;
  *  - with a server, whoami is asked again when it does not answer; while the owner is unknown Continue is off and nothing is pulled,
@@ -185,7 +185,7 @@ test("a save that arrives after the wait gave up joins the book the window keeps
   assert.equal(session.continueId, session.saves.list()[0]!.id, "and Continue found it");
 });
 
-test("who is playing is kept as a hash, never as the address, and another player's device cache is put aside", async () => {
+test("who is playing is kept as the account's own random tag, never as an address, and another player's device cache is put aside", async () => {
   const store = memStore();
   const a = make(store, { whoami: async () => ({ signedIn: true, email: "Tester@Example.test" }), storage: { store, remote: gamesSaveServer, retryMs: 0, readyTimeoutMs: 0 } });
   saveRatCellar(a, await a.open());
@@ -193,7 +193,7 @@ test("who is playing is kept as a hash, never as the address, and another player
   a.dispose();
   const kept = [...store.data.values()].join("\n");
   assert.doesNotMatch(kept, /example\.test/i, "the address is not kept");
-  assert.match(store.data.get(TABLE_KEYS.sync) ?? "", /"owner":"u[0-9a-z]+"/);
+  assert.match(store.data.get(TABLE_KEYS.sync) ?? "", /"owner":"t[0-9a-z]+"/);
 
   resetLtSavesMock(); // the second player's account is empty
   const b = make(store, { whoami: async () => ({ signedIn: true, email: "someone-else@example.test" }), storage: { store, remote: gamesSaveServer, retryMs: 0, readyTimeoutMs: 0 } });
@@ -201,7 +201,7 @@ test("who is playing is kept as a hash, never as the address, and another player
   assert.equal(s.atStart, true, "the first player's game is not the second player's");
   assert.equal(s.continueId, null, "and Continue is off for them");
   assert.equal(s.saves.list().length, 0);
-  assert.equal((await gamesSaveServer.list()).saves.length, 0, "nothing of the first player's was uploaded");
+  assert.deepEqual((await gamesSaveServer.list()).saves.map((r) => r.key), ["owner"], "nothing of the first player's was uploaded: the account has its own new tag and no more");
   assert.ok([...store.data.keys()].some((k) => k.startsWith(TABLE_KEYS.backupPrefix)), "the first player's saves were kept aside on the device");
 });
 
@@ -265,7 +265,7 @@ test("whoami is asked again when it does not answer, and the answer found on a r
   await g.open();
   assert.equal(asked, 3, "asked once and retried twice");
   assert.equal(g.ownerKnown(), true);
-  assert.match(store.data.get(TABLE_KEYS.sync) ?? "", /"owner":"u[0-9a-z]+"/);
+  assert.match(store.data.get(TABLE_KEYS.sync) ?? "", /"owner":"t[0-9a-z]+"/);
 });
 
 test("with no server whoami is asked once: there is nobody to protect the saves from", async () => {
@@ -305,7 +305,7 @@ test("a late whoami answer makes the owner known, starts the sync, and tells the
   const told = new Promise<void>((resolve) => g.onOwner(resolve));
   await told;
   assert.equal(g.ownerKnown(), true);
-  assert.match(store.data.get(TABLE_KEYS.sync) ?? "", /"owner":"u[0-9a-z]+"/);
+  assert.match(store.data.get(TABLE_KEYS.sync) ?? "", /"owner":"t[0-9a-z]+"/);
 });
 
 test("dispose can be called twice", () => {

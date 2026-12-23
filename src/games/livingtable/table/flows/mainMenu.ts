@@ -108,10 +108,11 @@ export function installMainMenu(tc: TableCtx, ui: { open: typeof openMainMenu } 
     tc.closeScreens();
     const t = target();
     const gm = tc as unknown as GameMenuApi;
-    tc.menuScr = ui.open(tc.stageWrap, {
+    const menu = ui.open(tc.stageWrap, {
       style: tc.textStyle,
       canContinue: t.kind !== "none",
       continueHint: hintFor(t),
+      offHint: tc.session.continueOff ?? undefined,
       credits: creditLines(),
       onContinue: () => doContinue(target()),
       onNew: doNew,
@@ -122,6 +123,14 @@ export function installMainMenu(tc: TableCtx, ui: { open: typeof openMainMenu } 
         if (now.kind === "game") doContinue(now);
       },
     });
+    tc.menuScr = menu;
+    // Saves that come in while the menu is up (a slow connection, another device's) turn its Continue on.
+    tc.session.onSaves = () => {
+      if (tc.menuScr !== menu) return;
+      const now = target();
+      menu.setContinue(now.kind !== "none", hintFor(now), tc.session.continueOff ?? undefined);
+      tc.syncGameMenu();
+    };
     tc.viewsChanged();
   }
 

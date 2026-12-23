@@ -5,7 +5,7 @@
 //   window.__conjureos.ai.complete(req) -> Promise<{ content: string }>
 //       req = { system, messages: [{role, content}], maxTokens?, tier?, temperature? }
 //   window.__conjureos.actions.invoke(appPath, "gamesDb", { action, ...params })   (games-db)
-//   window.__conjureos.auth.whoami() -> { signedIn, email }
+//   window.__conjureos.auth.whoami() -> { signedIn }
 //
 // The mock always defines `ai`. With `server: true` it also defines `actions` and `auth`, and
 // plays games-db from Node: the server saves (ltSaveList / Get / Put / Delete, the same rules
@@ -229,7 +229,7 @@ export async function installPlatform(page, opts = {}) {
         console.error("e2e platform extra init failed", e);
       }
     }
-  }, { extras: [artInit(opts.art), opts.extraInit ?? null].filter(Boolean), server: !!opts.server, who: opts.who ?? { signedIn: true, email: "tester@example.test" } });
+  }, { extras: [artInit(opts.art), opts.extraInit ?? null].filter(Boolean), server: !!opts.server, who: opts.who ?? { signedIn: true } /* what ConjureOS tells an app without the identity permission */ });
 
   return platform;
 }

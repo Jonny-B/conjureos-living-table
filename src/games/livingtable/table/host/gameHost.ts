@@ -35,7 +35,7 @@ import { ENGINE_ASSET_IDS, adventureAssetIds, createGameArt, mergeAssetIds, type
 import { createGameDm, type GameDm, type GameDmOptions } from "./gameDm";
 import { createGameFiles, type FilesEnv } from "./gameFiles";
 import { createGameSettings, type GameSettingsOptions } from "./gameSettings";
-import { createGameStorage, hashText, type GameStorage, type GameStorageOptions } from "./gameStorage";
+import { SIGNED_IN_ACCOUNT, createGameStorage, type GameStorage, type GameStorageOptions } from "./gameStorage";
 import { APP_VERSION } from "../../../../version";
 import { BUILD_TARGET } from "../../../../buildTarget";
 
@@ -48,17 +48,17 @@ export interface GameHostOptions {
   /** The adventures to offer. Default: the generated module (every adventures/*.md). */
   adventures?: readonly AdventureFile[];
   /**
-   * Who is signed in, as ConjureOS's `auth.whoami()` answers it. Default: the bridge's, when there is one. It only decides whether
-   * this device's saves belong to this player (see GameStorageOptions.account); nothing about it is sent anywhere.
+   * Whether somebody is signed in, as ConjureOS's `auth.whoami()` answers it. Default: the bridge's, when there is one. It says no more than
+   * that to an app without the identity permission, so whose saves this device holds is read from the account's own rows (gameStorage.ts).
    */
-  whoami?: () => Promise<{ signedIn?: boolean; email?: string } | null | undefined>;
+  whoami?: () => Promise<{ signedIn?: boolean } | null | undefined>;
   /** How long to wait for one `whoami` answer before going on without it. Default 1500. */
   whoamiTimeoutMs?: number;
   /** How many times to ask `whoami` while opening, when there is a server and no answer yet. Default 3 (one try and two retries). */
   whoamiAttempts?: number;
   /** The pause between those tries. Default 300. */
   whoamiRetryMs?: number;
-  /** While the owner is still unknown after opening, how often to ask again in the background (up to 3 more times). Default 8000; 0 turns it off. */
+  /** While the owner is still unknown after opening, how long to wait before asking again in the background; it doubles up to a minute, until there is an answer. Default 8000; 0 turns it off. */
   whoamiLateMs?: number;
   /** Whether `open()` offers Continue on the player's newest save. Default true; the screen passes false for "Try again" after a failed mount. */
   resume?: boolean;
@@ -131,9 +131,9 @@ function pageHostname(): string {
 }
 
 /** The bridge's `whoami`, or null when there is none (outside ConjureOS). */
-async function bridgeWhoami(): Promise<{ signedIn?: boolean; email?: string } | null> {
+async function bridgeWhoami(): Promise<{ signedIn?: boolean } | null> {
   try {
-    const auth = (globalThis as { __conjureos?: { auth?: { whoami?: () => Promise<{ signedIn?: boolean; email?: string }> } } }).__conjureos?.auth;
+    const auth = (globalThis as { __conjureos?: { auth?: { whoami?: () => Promise<{ signedIn?: boolean }> } } }).__conjureos?.auth;
     return typeof auth?.whoami === "function" ? await auth.whoami() : null;
   } catch {
     return null;
@@ -172,8 +172,9 @@ export function createGameHost(options: GameHostOptions = {}): GameHost {
   });
   // Outside ConjureOS there is no model to ask, so the window says so instead of a stand-in answering in the DM's name.
   const dm = createGameDm({ requireBridge: true, ...options.dm });
-  let account: string | null = null;
-  const storage = createGameStorage({ account: () => account, ...options.storage });
+  let who: { signedIn?: boolean } | null = null;
+  const signedOut = (): boolean => who?.signedIn === false;
+  const storage = createGameStorage({ account: () => (who?.signedIn === true ? SIGNED_IN_ACCOUNT : null), signedOut, ...options.storage });
   const settings = createGameSettings(options.settings);
   const files = createGameFiles(options.files);
   const reducedMotion = options.reducedMotion ?? prefersReducedMotion();
@@ -215,12 +216,11 @@ export function createGameHost(options: GameHostOptions = {}): GameHost {
     }
   }
 
-  const accountOf = (who: { signedIn?: boolean; email?: string } | null | undefined): string | null =>
-    who?.signedIn !== false && typeof who?.email === "string" && who.email ? `u${hashText(who.email.toLowerCase())}` : null;
-  const askWho = (): Promise<{ signedIn?: boolean; email?: string } | null | undefined> => withTimeout((options.whoami ?? bridgeWhoami)(), options.whoamiTimeoutMs ?? 1500, null);
+  const askWho = (): Promise<{ signedIn?: boolean } | null | undefined> => withTimeout((options.whoami ?? bridgeWhoami)(), options.whoamiTimeoutMs ?? 1500, null);
 
   let opened: Promise<TableSession> | null = null;
   let unsubscribeChange: (() => void) | null = null;
+  let unsubscribeStatus: (() => void) | null = null;
   let disposed = false;
   let ownerUnknown = false;
   let resumedId: string | null = null;
@@ -228,12 +228,12 @@ export function createGameHost(options: GameHostOptions = {}): GameHost {
   const ownerListeners = new Set<() => void>();
 
   async function open(): Promise<TableSession> {
-    // Who is playing, so one browser never uploads another player's saves into this account. A hash, so no address is kept.
-    // With a server to talk to, an answer that does not name someone is asked for again (a slow bridge, a dropped call).
+    // Whether somebody is signed in, so there is an account to save to. With a server to talk to, an answer that says nobody is, or
+    // none at all, is asked for again (a slow bridge, a dropped call, a sign in still being restored).
     const attempts = Math.max(1, options.whoamiAttempts ?? 3);
     for (let i = 0; i < attempts && !disposed; i++) {
       if (i > 0) await new Promise<void>((r) => setTimeout(r, options.whoamiRetryMs ?? 300));
-      account = accountOf(await askWho());
+      who = (await askWho()) ?? null;
       if (!storage.waitingForOwner()) break; // no server to protect the saves from, or the owner is known
     }
     // Still nobody: the cache on this device may be another player's. The storage keeps everything on this device (no pull, no push,
@@ -246,23 +246,48 @@ export function createGameHost(options: GameHostOptions = {}): GameHost {
     const made = withCatalog(() => {
       const book = createTableSession(host);
       book.continueId = continueFor(book);
+      book.continueOff = whyOff();
       resumedId = book.continueId;
       return book;
     });
     // A save that arrives late (another device, after the wait gave up) joins the book the window keeps.
     unsubscribeChange = storage.onChange(() => {
       if (disposed) return;
-      made.saves = withCatalog(() => createSaveBook(storage.saves));
-      made.continueId = withCatalog(() => continueFor(made));
+      reread(made);
+    });
+    // Why Continue is off follows the sync: a pull that ends with nothing says so as well.
+    unsubscribeStatus = storage.onStatus(() => {
+      const why = whyOff();
+      if (disposed || why === made.continueOff) return;
+      made.continueOff = why;
+      made.onSaves?.();
     });
     if (ownerUnknown) askLater(made, 0);
     return made;
   }
 
+  /** The device's copy changed under the book the window keeps: read it again, and let an open menu know. */
+  function reread(made: TableSession): void {
+    made.saves = withCatalog(() => createSaveBook(storage.saves));
+    made.continueId = withCatalog(() => continueFor(made));
+    made.continueOff = whyOff();
+    made.onSaves?.();
+  }
+
+  /** What an off Continue says, when "no game yet" would not be the truth. */
+  function whyOff(): string | null {
+    if (ownerUnknown) return signedOut() && storage.ownedCache() ? "Sign in to ConjureOS to go back to your game" : signedOut() ? null : "Waiting to hear who is playing";
+    const s = storage.status();
+    return s.state === "syncing" && s.lastSyncedAt === null ? "Looking for your saved games" : null;
+  }
+
   /** The save the main menu's Continue goes to: the newest, when the owner is known, it reads, it is a class the game plays, and the window never failed on it. Else null. */
   function continueFor(book: TableSession): string | null {
     const newest = book.saves.list()[0];
-    if (!newest || ownerUnknown || options.resume === false || failedResumes.has(newest.id)) return null;
+    // Nobody known: an account's game waits for its owner, and a device whose player has not been named waits for the answer. Signed out,
+    // with saves that never belonged to an account, there is nobody to keep them from.
+    if (ownerUnknown && !(signedOut() && !storage.ownedCache())) return null;
+    if (!newest || options.resume === false || failedResumes.has(newest.id)) return null;
     const play = fromSnapshot(newest.data);
     return play && playableHeroes().includes(play.archetypeId) ? newest.id : null;
   }
@@ -270,22 +295,20 @@ export function createGameHost(options: GameHostOptions = {}): GameHost {
   /** The owner is still unknown after opening: ask again now and then. When it answers, the sync starts and the book is read again. */
   function askLater(made: TableSession, n: number): void {
     const every = options.whoamiLateMs ?? 8000;
-    if (every <= 0 || n >= 3 || disposed) return;
+    if (every <= 0 || disposed) return;
     lateTimer = setTimeout(() => {
       lateTimer = null;
-      void askWho().then(async (who) => {
+      void askWho().then(async (answer) => {
         if (disposed) return;
-        const found = accountOf(who);
-        if (found === null) return askLater(made, n + 1);
-        account = found;
+        who = answer ?? who;
+        if (storage.waitingForOwner()) return askLater(made, n + 1);
         ownerUnknown = false;
         await storage.ownerKnown();
         if (disposed) return;
-        made.saves = withCatalog(() => createSaveBook(storage.saves));
-        made.continueId = withCatalog(() => continueFor(made));
+        reread(made);
         for (const cb of [...ownerListeners]) cb();
       });
-    }, every);
+    }, Math.min(every * 2 ** n, Math.max(every, 60_000)));
   }
 
   return {
@@ -310,6 +333,8 @@ export function createGameHost(options: GameHostOptions = {}): GameHost {
       ownerListeners.clear();
       unsubscribeChange?.();
       unsubscribeChange = null;
+      unsubscribeStatus?.();
+      unsubscribeStatus = null;
       dm.dispose();
       storage.dispose();
       art.dispose();

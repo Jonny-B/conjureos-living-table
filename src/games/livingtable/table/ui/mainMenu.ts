@@ -37,6 +37,8 @@ export interface MainMenuOptions {
   canContinue: boolean;
   /** The quiet line under Continue: where it leads. */
   continueHint: string;
+  /** The line under a Continue that is off, when there is more to say than that there is no game yet. */
+  offHint?: string;
   credits: readonly CreditLine[];
   onContinue(): void;
   onNew(): void;
@@ -52,13 +54,15 @@ export interface MainMenu {
   page(): "main" | "credits";
   showCredits(): void;
   showMain(): void;
+  /** Continue changed while the menu is up (saves came in late): draw it again, the focus where it was. */
+  setContinue(can: boolean, hint: string, offHint?: string): void;
   close(): void;
 }
 
 /** The buttons, in order. Pure. */
-export function mainMenuButtons(o: { canContinue: boolean; continueHint: string }): MainMenuButton[] {
+export function mainMenuButtons(o: { canContinue: boolean; continueHint: string; offHint?: string }): MainMenuButton[] {
   return [
-    { id: "continue", label: "Continue", hint: o.canContinue ? o.continueHint : "No game to go back to yet", disabled: !o.canContinue },
+    { id: "continue", label: "Continue", hint: o.canContinue ? o.continueHint : o.offHint || "No game to go back to yet", disabled: !o.canContinue },
     { id: "new", label: "New game", hint: "Pick an adventure", disabled: false },
     { id: "load", label: "Load", hint: "Go back to a saved game", disabled: false },
     { id: "settings", label: "Settings", hint: "", disabled: false },
@@ -153,6 +157,7 @@ export function openMainMenu(host: HTMLElement, opts: MainMenuOptions): MainMenu
   const prevFocus = document.activeElement;
   let closed = false;
   let page: "main" | "credits" = "main";
+  let cont = { canContinue: opts.canContinue, continueHint: opts.continueHint, offHint: opts.offHint };
 
   const buttons = (): HTMLButtonElement[] => Array.from(root.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")).filter((b) => b.getClientRects().length > 0);
 
@@ -171,8 +176,8 @@ export function openMainMenu(host: HTMLElement, opts: MainMenuOptions): MainMenu
       settings: () => opts.onSettings(),
       credits: () => showCredits(),
     };
-    for (const b of mainMenuButtons({ canContinue: opts.canContinue, continueHint: opts.continueHint })) {
-      const btn = node("button", `ltm-btn${b.id === "continue" || (b.id === "new" && !opts.canContinue) ? " is-pri" : ""}`);
+    for (const b of mainMenuButtons(cont)) {
+      const btn = node("button", `ltm-btn${b.id === "continue" || (b.id === "new" && !cont.canContinue) ? " is-pri" : ""}`);
       btn.type = "button";
       btn.dataset.ltmAct = b.id;
       btn.disabled = b.disabled;
@@ -281,6 +286,16 @@ export function openMainMenu(host: HTMLElement, opts: MainMenuOptions): MainMenu
     page: () => page,
     showCredits,
     showMain,
+    setContinue(canContinue, continueHint, offHint) {
+      if (closed || (cont.canContinue === canContinue && cont.continueHint === continueHint && cont.offHint === offHint)) return;
+      const turnedOn = canContinue && !cont.canContinue;
+      cont = { canContinue, continueHint, offHint };
+      if (page !== "main") return;
+      const at = root.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.ltmAct : undefined;
+      drawMain();
+      // The focus was on New game only because Continue was off.
+      if (at !== undefined) focusFirst(turnedOn && at === "new" ? "continue" : at);
+    },
     close() {
       if (closed) return;
       const had = root.contains(document.activeElement);

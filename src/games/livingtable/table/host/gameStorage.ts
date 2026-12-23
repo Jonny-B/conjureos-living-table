@@ -18,6 +18,7 @@
  *   s:<save id>   one row per save point, kind rest | checkpoint | manual, payload the SavePoint
  *   current       the newest save point again, kind "current", rewritten whenever a newer one exists
  *   ai:<hash>     one row per written adventure, kind ai-adventure, payload { text }
+ *   owner         a random tag in the label, made by the first device that saved: how a device knows this is the account its copy came from
  *
  * Only the "saves" scope (SAVES_SCOPE in snapshot.ts) and the written adventures go to
  * the server. Any other scope stays in the cache alone.
@@ -78,6 +79,10 @@ export const TABLE_KEYS = {
 export const SYNCED_SAVES_SCOPE = "saves";
 /** The server row holding the newest save point, so a run resumes on any device. */
 export const CURRENT_KEY = "current";
+/** The server row that names the account: a random tag in its label. ConjureOS does not tell an app who is signed in, so the account says it itself. */
+export const OWNER_KEY = "owner";
+/** What `GameStorageOptions.account` gives when somebody is signed in and nothing says who: the account's own rows then decide whose saves this device holds. */
+export const SIGNED_IN_ACCOUNT = "signed-in";
 export const SAVE_KEY_PREFIX = "s:";
 export const AI_KEY_PREFIX = "ai:";
 
@@ -155,6 +160,8 @@ export interface StorageStatus {
   pending: number;
   /** When a sync last finished with nothing left to send, or null. */
   lastSyncedAt: string | null;
+  /** True while there is no save at all, here or on the way: nothing may be called saved then. */
+  empty: boolean;
 }
 
 export interface SyncResult {
@@ -176,7 +183,7 @@ export function statusText(s: StorageStatus): string {
   if (s.message) return s.message;
   switch (s.state) {
     case "local-only":
-      return "Saved on this device.";
+      return s.empty ? "Your game saves on this device as you play." : "Saved on this device.";
     case "syncing":
       return "Saving...";
     case "pending":
@@ -184,18 +191,26 @@ export function statusText(s: StorageStatus): string {
     case "error":
       return "Some saves are only on this device.";
     default:
-      return "Saved to your account.";
+      return s.empty ? "Your game saves to your account as you play." : "Saved to your account.";
   }
 }
 
 export const MESSAGES = {
-  offline: "Could not reach the save server. Your game is saved on this device and will go to your account when it can.",
+  offline: "Could not reach the save server. Your game saves on this device and goes to your account when the connection is back.",
   tooLarge: "A save or adventure is too big for the save server, so it stays on this device only.",
   tooMany: "Your account is holding as many saves as it can, so the newest ones are only on this device for now.",
   badKey: "The save server turned down a save, so it stays on this device only.",
   /** Saves are kept on this device only until the game knows who is playing, so one player's saves never go into another's account. */
-  ownerUnknown: "Saved on this device. Saving to your account starts once the game knows who is playing.",
+  ownerUnknown: "Your game saves on this device. Saving to your account starts once the game knows who is playing.",
+  signedOut: "Your game saves on this device. Sign in to ConjureOS to keep it in your account too.",
+  /** The device's own storage is full or turned off, and nothing else has the game. */
+  notKept: "This device is not keeping your game (its storage is full or turned off), so it is lost when you close it.",
+  /** The same, with everything in the account. */
+  notKeptHere: "Saved to your account. This device is not keeping a copy (its storage is full or turned off).",
 } as const;
+
+/** ConjureOS would not let the save calls go: its own reason (which says where to change it), after what that means for the game. */
+export const deviceOnlyMessage = (reason: string): string => `Your game saves on this device only. ${reason}`;
 
 /** Why the server turned a save down, in plain words, by the reason code the server gave. */
 const REFUSAL_REASONS: Record<string, string> = {
@@ -224,6 +239,13 @@ const PER_VISIT_CODES: ReadonlySet<string> = new Set(["wrong_app", "unknown_acti
 const UNAVAILABLE_LIMIT = 3;
 /** How many unavailable failures in a row, with no success between, mean the server is out of reach and the push stops. */
 const OUTAGE_STREAK = 3;
+
+/** The line when ConjureOS itself did not let a call go (the person said no, did not answer, or is signed out), else null. */
+function hostRefusal(e: unknown): string | null {
+  if (!(e instanceof LtSaveError)) return null;
+  if (e.code === "signed_out") return MESSAGES.signedOut;
+  return e.code === "blocked" || e.code === "unanswered" ? deviceOnlyMessage(e.message) : null;
+}
 
 /** The one line for what the server refused: the most telling reason among them. */
 function rejectionMessage(codes: string[]): string {
@@ -254,9 +276,11 @@ export interface GameStorageOptions {
    * moved aside (TABLE_KEYS.backupPrefix) and this player starts with the server's saves, so one browser never uploads another
    * player's saves into this account. When this option is given and there is a server, an answer of nothing means the owner is
    * unknown and sync is local-only (see GameStorage.waitingForOwner) until it answers and the host calls ownerKnown(). Leave the
-   * option out for a storage that has no notion of an owner.
+   * option out for a storage that has no notion of an owner. SIGNED_IN_ACCOUNT says somebody is signed in without saying who.
    */
   account?: () => string | null | undefined;
+  /** True when ConjureOS said nobody is signed in (not merely that it has not answered): the status then says to sign in. */
+  signedOut?: () => boolean;
 }
 
 export interface GameStorage extends TableStorage {
@@ -276,6 +300,8 @@ export interface GameStorage extends TableStorage {
    * should not resume into the newest save on its own while this is true.
    */
   waitingForOwner(): boolean;
+  /** Whether what this device holds is known to belong to an account (it was sent to one, or came from one). */
+  ownedCache(): boolean;
   /**
    * The host calls this once `account()` can answer (it asked who is signed in again and got an answer). It runs a full sync, which
    * checks whose cache this is first. While the owner is still unknown it does nothing and says so. Never rejects.
@@ -377,6 +403,7 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
   let readyPromise: Promise<SyncResult> | null = null;
   let queuedPush: Promise<SyncResult> | null = null;
   let chain: Promise<unknown> = Promise.resolve();
+  let unanswered: string | null = null; // set for the rest of the visit when ConjureOS asked about the save server and got no answer
   const unavailableCount = new Map<string, number>(); // per key, the syncs in a row that failed as unavailable (this visit only)
 
   const fail = (msg: string): void => {
@@ -401,10 +428,10 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     return err;
   };
 
-  /** Record how the last local write went: the message when localStorage refused it, null when it took it. */
+  /** Record how the last local write went. What the browser said goes no further: the player reads what it means for the game. */
   const noteLocal = (err: string | null): void => {
-    localFailure = err;
-    if (err) fail(err);
+    localFailure = err ? MESSAGES.notKept : null;
+    if (localFailure) fail(localFailure);
   };
 
   const savesKey = TABLE_KEYS.savesPrefix + SYNCED_SAVES_SCOPE;
@@ -462,20 +489,16 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
   /** A server exists but the cache owner cannot be told apart from the signed-in player: stay on this device. */
   const awaitingOwner = (): boolean => server() !== null && !ownerIsKnown();
 
-  /** Another player signed in on this browser: put their cache aside and start clean, so it is never uploaded into this account. */
-  const checkOwner = (): void => {
-    const who = opts.account?.();
-    if (typeof who !== "string" || who.length === 0) return;
-    const env = loadEnv();
-    if (env.owner === null || env.owner === who) {
-      if (env.owner !== who) {
-        env.owner = who;
-        saveEnv();
-      }
-      return;
-    }
-    const backup = TABLE_KEYS.backupPrefix + env.owner.replace(/[^A-Za-z0-9_-]/g, "_");
-    writeEnvelope(store(), backup, { saves: savesText(), texts: aiTexts() });
+  const backupKey = (owner: string): string => TABLE_KEYS.backupPrefix + owner.replace(/[^A-Za-z0-9_-]/g, "_");
+  const unionSaves = (a: string | null, b: string | null): string =>
+    serializeSaves([...new Map([...parseSaves(a), ...parseSaves(b)].map((s) => [s.id, s] as const)).values()].sort(newestFirst));
+
+  /** This device's copy is not this player's: put it aside under its owner's name and start clean, so it is never uploaded into this account. */
+  const putAside = (): void => {
+    const saves = savesText();
+    const texts = aiTexts();
+    const key = backupKey(loadEnv().owner ?? "unknown");
+    // Out of the way first, so the room it took is there for the copy put aside.
     for (const k of [savesKey, TABLE_KEYS.aiAdventures]) {
       mem.delete(k);
       unsaved.delete(k);
@@ -485,9 +508,87 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
         // Nothing to do: the next write replaces it.
       }
     }
+    if (saves !== null || texts.length > 0) {
+      const before = readEnvelope(store(), key);
+      const had = Array.isArray(before?.texts) ? before.texts.filter((t): t is string => typeof t === "string") : [];
+      const keep = typeof before?.saves === "string" ? unionSaves(before.saves, saves) : saves;
+      writeEnvelope(store(), key, { saves: keep, texts: [...new Set([...had, ...texts])] });
+    }
     envMem = emptyEnv();
-    envMem.owner = who;
+  };
+
+  /** What was put aside for this owner earlier comes back into the copy, so a save that never reached the account is not left behind. */
+  const bringBack = (owner: string): boolean => {
+    const key = backupKey(owner);
+    const kept = readEnvelope(store(), key);
+    if (!kept) return false;
+    const saves = typeof kept.saves === "string" ? kept.saves : null;
+    const texts = Array.isArray(kept.texts) ? kept.texts.filter((t): t is string => typeof t === "string") : [];
+    const failed = [saves !== null ? writeLocal(savesKey, "text", unionSaves(savesText(), saves)) : null, texts.length > 0 ? writeLocal(TABLE_KEYS.aiAdventures, "texts", [...new Set([...aiTexts(), ...texts])]) : null];
+    if (failed.some((e) => e !== null)) return true; // not kept here: leave the other copy where it is
+    try {
+      store()?.removeItem?.(key);
+    } catch {
+      // It is merged already; a second merge changes nothing.
+    }
+    return true;
+  };
+
+  /** Another player signed in on this browser, and the host can name them. */
+  const checkOwner = (): void => {
+    const who = opts.account?.();
+    if (typeof who !== "string" || who.length === 0 || who === SIGNED_IN_ACCOUNT) return;
+    const owner = loadEnv().owner;
+    if (owner === who) return;
+    if (owner !== null) {
+      putAside();
+      bringBack(who);
+    }
+    loadEnv().owner = who;
     saveEnv();
+  };
+
+  /** Somebody is signed in and nothing says who: until the account's rows have been looked at in this visit, nothing may be sent. */
+  let accountSeen = false;
+  const mustLook = (): boolean => opts.account?.() === SIGNED_IN_ACCOUNT && !accountSeen;
+
+  /**
+   * Whose saves this device holds, from the rows the signed-in account lists. They are this account's when both carry its tag, when it
+   * still has a row this device sent or read, or when they were never anybody's (made before a sign in). Anything else is another
+   * player's and is put aside. Runs before anything is sent. Returns whether the copy changed.
+   */
+  const checkAccount = async (remote: SaveServer, meta: ReadonlyMap<string, LtSaveMeta>): Promise<boolean> => {
+    if (opts.account?.() !== SIGNED_IN_ACCOUNT) return false;
+    const tag = meta.get(OWNER_KEY)?.label || null;
+    const env = loadEnv();
+    const holds = [...env.known].some((k) => meta.has(k)) || (env.currentStamp !== null && meta.get(CURRENT_KEY)?.updatedAt === env.currentStamp);
+    const mine = holds || !ownedCache() || (tag !== null && env.owner === tag);
+    let changed = false;
+    if (!mine) {
+      changed = savesText() !== null || aiTexts().length > 0;
+      putAside();
+    }
+    if (tag !== null && loadEnv().owner !== tag) changed = bringBack(tag) || changed;
+    let owner = tag;
+    if (owner === null) {
+      owner = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+      try {
+        await remote.put(OWNER_KEY, "current", owner, { v: 1 });
+      } catch (e) {
+        // A full account keeps working without one (the rows still tell); an outage stops here, before anything of this device's is sent.
+        if (errorCode(e) === "unavailable") throw e;
+        owner = null;
+      }
+    }
+    loadEnv().owner = owner;
+    accountSeen = true;
+    saveEnv();
+    return changed;
+  };
+
+  const ownedCache = (): boolean => {
+    const env = loadEnv();
+    return env.owner !== null || env.known.size > 0 || env.currentId !== null;
   };
 
   /** What still has to go to the server, by key, from the cache and the bookkeeping alone. */
@@ -518,7 +619,10 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
 
   // ---- status
 
-  const snapshotStatus = (): StorageStatus => ({ state, message, pending: server() && !awaitingOwner() ? pendingCount() : 0, lastSyncedAt: loadEnv().lastSyncedAt });
+  const snapshotStatus = (): StorageStatus => {
+    const d = desired();
+    return { state, message, pending: server() && !awaitingOwner() ? pendingCount() : 0, lastSyncedAt: loadEnv().lastSyncedAt, empty: d.saves.length === 0 && d.ai.length === 0 };
+  };
   const publish = (next: SyncState, text: string | null): void => {
     if (next === "syncing" && state === "syncing") return;
     state = next;
@@ -534,10 +638,11 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
   };
   const idleStatus = (): void => {
     if (!server()) publish(localFailure ? "error" : "local-only", localFailure);
-    else if (awaitingOwner()) publish(localFailure ? "error" : "local-only", localFailure ?? MESSAGES.ownerUnknown);
+    else if (awaitingOwner()) publish(localFailure ? "error" : "local-only", localFailure ?? unownedMessage());
     else if (localFailure) publish("error", localFailure);
     else publish("synced", null);
   };
+  const unownedMessage = (): string => (opts.signedOut?.() === true ? MESSAGES.signedOut : MESSAGES.ownerUnknown);
 
   const notifyChange = (): void => {
     for (const cb of [...changeListeners]) {
@@ -575,8 +680,10 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
   const pull = async (remote: SaveServer, result: SyncResult): Promise<void> => {
     const listed = await remote.list();
     if (!listed || !Array.isArray(listed.saves)) throw new LtSaveError("unavailable", "The save server sent back something unreadable.");
-    const env = loadEnv();
     const meta = new Map(listed.saves.map((m) => [m.key, m] as const));
+    // Whose copy this is comes first: what is not this account's is out of the way before anything is compared or sent.
+    let changed = await checkAccount(remote, meta);
+    const env = loadEnv();
     // What to fetch is decided from the cache as it is now; the merge below re-reads it after the last await.
     const early = desired();
     const earlySaveKeys = new Set(early.saves.map((s) => saveRowKey(s.id)));
@@ -616,7 +723,6 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     const fetched = new Set<string>();
     const incoming = [...fetchedSaveKeys.values()];
     if (currentPoint && !d.saves.some((s) => s.id === (currentPoint as SavePoint).id) && !incoming.some((s) => s.id === (currentPoint as SavePoint).id)) incoming.push(currentPoint);
-    let changed = false;
     if (incoming.length > 0) {
       const all = [...d.saves, ...incoming].sort(newestFirst);
       const merged = parseSaves(serializeSaves(all));
@@ -682,6 +788,7 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     /** One key failed. A refusal for good parks that key alone; running out of room or an outage stops the push; anything else is counted against the key. */
     const refuse = (key: string, e: unknown): void => {
       const code = errorCode(e);
+      if (hostRefusal(e) !== null) throw e; // it is about this app's calls, not about the row: the whole run ends here
       if (code === "too_many") {
         answered = true;
         streak = 0;
@@ -770,13 +877,20 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     if (!remote || awaitingOwner()) {
       idleStatus();
       result.pending = 0;
-      result.message = localFailure ?? (remote ? MESSAGES.ownerUnknown : null);
+      result.message = localFailure ?? (remote ? unownedMessage() : null);
       result.ok = localFailure === null;
       return result;
     }
+    // ConjureOS put the question up and nobody answered: the next call would put it up again, so this visit makes none.
+    if (unanswered !== null) {
+      publish("error", unanswered);
+      return { ...result, ok: false, pending: pendingCount(), message: unanswered };
+    }
     checkOwner();
+    if (mustLook()) doPull = true;
     publish("syncing", null);
     let problem: string | null = null;
+    let refusedByHost = false;
     try {
       let pulled = false;
       let pullRefusal: string | null = null;
@@ -787,7 +901,7 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
         } catch (e) {
           // A server that answers "no" for good (not switched on, not allowed) is not an outage: say so, and still let each row be offered.
           const code = errorCode(e);
-          if (code === "too_many" || !PERMANENT_CODES.has(code)) throw e;
+          if (code === "too_many" || !PERMANENT_CODES.has(code) || mustLook()) throw e;
           pullRefusal = code;
         }
       }
@@ -795,7 +909,12 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
       if (problem === null && pullRefusal !== null) problem = rejectionMessage([pullRefusal]);
     } catch (e) {
       const code = errorCode(e);
-      problem = code === "too_many" ? MESSAGES.tooMany : MESSAGES.offline;
+      const host = hostRefusal(e);
+      if (host !== null) {
+        problem = host;
+        refusedByHost = true;
+        if (code === "unanswered") unanswered = host;
+      } else problem = code === "too_many" ? MESSAGES.tooMany : PERMANENT_CODES.has(code) ? rejectionMessage([code]) : MESSAGES.offline;
     }
     const env = loadEnv();
     result.pending = pendingCount();
@@ -816,13 +935,14 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
       result.message = result.message ?? localFailure;
     }
     if (problem === MESSAGES.offline) {
-      publish("pending", MESSAGES.offline);
+      publish(localFailure ? "error" : "pending", localFailure ?? MESSAGES.offline);
       scheduleRetry();
     } else if (serverFailure) {
       publish("error", serverFailure);
-      if (problem === MESSAGES.tooMany) scheduleRetry();
+      if (problem === MESSAGES.tooMany || (refusedByHost && unanswered === null)) scheduleRetry();
     } else if (localFailure) {
-      publish("error", localFailure);
+      // The device keeps nothing, the account has it all: say both, and no "lost".
+      publish("error", result.pending === 0 ? MESSAGES.notKeptHere : localFailure);
     } else {
       publish("synced", null);
     }
@@ -916,6 +1036,7 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     ready,
     sync,
     waitingForOwner: awaitingOwner,
+    ownedCache,
     ownerKnown: sync,
     flush: requestFlush,
     status: snapshotStatus,

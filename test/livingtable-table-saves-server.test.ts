@@ -236,7 +236,7 @@ test("storage: a save is in the cache before any call, then goes up as one row p
   assert.equal(byKey.get(CURRENT_KEY)!.kind, "current");
   assert.deepEqual((await ltSaveGet(CURRENT_KEY)).save?.payload, list[0], "the current row is the newest save point");
   assert.equal(rows[0].key, CURRENT_KEY, "it was written last");
-  assert.deepEqual(s.status(), { state: "synced", message: null, pending: 0, lastSyncedAt: s.status().lastSyncedAt });
+  assert.deepEqual(s.status(), { state: "synced", message: null, pending: 0, lastSyncedAt: s.status().lastSyncedAt, empty: false });
   assert.equal(s.lastError(), null);
   // Nothing changed: nothing goes out.
   const before = remote.calls.put.length;
@@ -534,8 +534,8 @@ test("storage: with the browser's storage blocked the saves live in memory for t
   assert.equal(s.saves.read(SYNCED_SAVES_SCOPE), bookText([p]), "read back from memory");
   const r = await s.flush();
   assert.equal(r.pushed, 2);
-  assert.ok(seen.includes("blocked"));
-  assert.equal(s.lastError(), "blocked", "the device would not keep it, and the player can be told");
+  assert.deepEqual(seen, [MESSAGES.notKept]);
+  assert.equal(s.lastError(), MESSAGES.notKept, "the device would not keep it, and the player can be told, in our words and not the browser's");
   assert.equal(s.status().state, "error");
 });
 

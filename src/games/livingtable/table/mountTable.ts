@@ -86,6 +86,10 @@ export interface TableSession {
    * while it does not know whose they are) sets it.
    */
   continueId?: string | null;
+  /** Why Continue is off, when that is more than there being no game yet (the saves are still on their way, nobody is signed in). */
+  continueOff?: string | null;
+  /** Called by the host after it changed `saves`, `continueId` or `continueOff` (saves that came in late); an open main menu redraws its Continue. */
+  onSaves?: () => void;
 }
 
 /** A new session. The saves are read from the host's storage now, once, as the bench read them once per page load. */

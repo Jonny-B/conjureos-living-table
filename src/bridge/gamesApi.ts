@@ -116,7 +116,7 @@ async function diagProbe(target: (typeof DIAG_TARGETS)[number]): Promise<string>
   }
 }
 
-async function call<T>(action: string, params: Record<string, unknown> = {}): Promise<T> {
+async function call<T>(action: string, params: Record<string, unknown> = {}, probe = true): Promise<T> {
   const actions = cjs().actions;
   if (!actions?.invoke) return mock<T>(action, params);
   const t0 = Date.now();
@@ -136,6 +136,7 @@ async function call<T>(action: string, params: Record<string, unknown> = {}): Pr
       // kernel-bypassing probe (see diagProbe above) appended as a compact
       // diagnostic tag, so a screenshot of THIS carries real forensic detail.
       if (isTransientNetworkError(e2)) {
+        if (!probe) throw e2;
         const diag = await Promise.all(DIAG_TARGETS.map(diagProbe));
         throw new Error(
           `Couldn't reach the game. Check your connection and try again. ` +
@@ -625,6 +626,11 @@ export type LtSaveErrorCode =
   | "unknown_action"
   /** Any other 4xx that is not a timeout or a rate limit: the server looked at the request and turned it down for good. */
   | "rejected"
+  /** The person chose "Don't allow" for the save server; the message is ConjureOS's own sentence. */
+  | "blocked"
+  /** ConjureOS asked the person about the save server and got no answer. It asks again on every call, so do not keep calling. */
+  | "unanswered"
+  | "signed_out"
   | "unavailable";
 
 /** A save call that failed. `code` is the server's reason when it gave one; everything else is `unavailable`, which is worth retrying. */
@@ -648,14 +654,19 @@ function saveErrorCodeOf(text: string): LtSaveErrorCode | null {
   return null;
 }
 
+/** What ConjureOS itself refused, before the call reached the server. */
+const KERNEL_REFUSALS: Record<string, LtSaveErrorCode> = { ACTION_BLOCKED: "blocked", PERMISSION_DENIED: "unanswered", REQUIRES_AUTH: "signed_out" };
+
 /** Run one save call and turn every failure into an LtSaveError: the server's own code when it named one, else `unavailable`. */
 async function saveCall<T>(action: string, params: Record<string, unknown>): Promise<T> {
   let res: unknown;
   try {
-    res = await call<unknown>(action, { game: LT_SAVE_GAME, ...params });
+    res = await call<unknown>(action, { game: LT_SAVE_GAME, ...params }, false);
   } catch (e) {
     if (e instanceof LtSaveError) throw e;
     const message = e instanceof Error && e.message ? e.message : "The save server could not be reached.";
+    const refused = KERNEL_REFUSALS[String((e as { code?: unknown } | null)?.code)];
+    if (refused) throw new LtSaveError(refused, message);
     throw new LtSaveError(saveErrorCodeOf(message) ?? "unavailable", message);
   }
   const err = (res as { error?: unknown } | null)?.error;
