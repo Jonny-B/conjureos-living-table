@@ -120,7 +120,10 @@ export function installHudPanel(hc: HudCtx): void {
       ...(s.options ?? []).map((o) => ({ id: o.id, label: o.label, key: o.key, enabled: true, ai: o.ai })),
       ...s.actions.filter((a) => !a.hidden && a.kind === "suggestion").map((a) => ({ id: a.id, label: a.label, key: a.key, enabled: a.enabled, ai: false })),
     ];
-    const { columns, items } = optionsLayout(choices);
+    const { columns: short, items } = optionsLayout(choices);
+    const linesOf = (o: (typeof items)[number], cols: 1 | 2): string[] => wrapClamp(o.label, wrapWidth(optionRoom(cols, o.key, o.ai === true), 2, deviceRatio()), 2);
+    // Two columns only where every move can be read whole beside its AI mark; else each gets the full width.
+    const columns = short === 2 && items.some((o) => linesOf(o, 2).join(" ") !== o.label) ? 1 : short;
     hc.nextLabel.replaceChildren();
     hc.nextList.replaceChildren();
     hc.next.hidden = items.length === 0;
@@ -140,7 +143,7 @@ export function installHudPanel(hc: HudCtx): void {
       if (hc.isPixel()) {
         btn.classList.add("lto-fr", "fs1", "fr-gold");
         // Wrapped and cut to two lines here, since a canvas cannot wrap itself.
-        const lines = wrapClamp(o.label, wrapWidth(optionRoom(columns, o.key, o.ai === true), 2, deviceRatio()), 2);
+        const lines = linesOf(o, columns);
         label.append(hc.px(lines.join("\n"), { scale: 2, color: PX.ink, outline: PX.dark }));
         if (!hc.coarse()) btn.append(hc.px(o.key, { scale: 2, weight: "bold", color: PX.gold, outline: PX.dark }));
         btn.append(label);

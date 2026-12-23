@@ -77,6 +77,11 @@ export const specs = [
         const opts = await g.page.locator("[data-option]").evaluateAll((b) => b.map((x) => x.getAttribute("aria-label") + (x.querySelector(".lto-ai-mark") ? " [mark]" : "")));
         assert.ok(opts.length >= 2, "suggested moves are up");
         for (const o of opts) assert.match(o, /answered by AI \[mark\]$/);
+        // The mark never costs a letter of the move itself, in the narrowest side panel either.
+        if (!phone) await g.page.setViewportSize({ width: 1024, height: 768 });
+        await g.page.waitForTimeout(500);
+        const said = await g.page.locator("[data-option]").evaluateAll((b) => b.map((x) => ({ full: x.getAttribute("aria-label").replace(/ \(.*$/, ""), shown: [...x.querySelectorAll(".lto-hud-opt-label [data-text], .lto-hud-opt-label[data-text]")].map((n) => n.dataset.text).join(" ").replace(/\s+/g, " ") })));
+        for (const o of said) assert.equal(o.shown, o.full, "the whole suggestion is readable");
         assert.equal(await d.scrollsSideways(), false);
         await g.screenshot(`options-ai-${phone ? "390" : "wide"}`);
       }
