@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import bench, { ADVENTURE_RULES as R, PLAY_RULES as P } from "../scripts/asset-bench/assets";
+import { withOwnId } from "../src/games/livingtable/table/adventureCatalog";
 import { ADVENTURE_FILES } from "../src/games/livingtable/table/adventures/data";
 import { buildDmInput, validateDmReply, validationContextFor } from "../src/games/livingtable/table/dmCore";
 // @ts-expect-error a plain ES module with no types: the generator the bench build runs.
@@ -106,6 +107,22 @@ test("an adventure whose id is already taken is listed with that problem and can
   assert.ok(fresh.adventure, fresh.problems.join(" | "));
   assert.equal(fresh.author, "ai");
   assert.equal(R.adventureById("rat-cellar-ai"), fresh.adventure);
+});
+
+test("an adventure the AI wrote under a name already on the list gets an id of its own, so what was paid for is kept and can be played", () => {
+  const text = ADVENTURE_FILES.find((f) => f.file === "rat-cellar.md")!.text.replace("- author: owner", "- author: ai");
+  const again = R.registerAiAdventure(withOwnId(text));
+  assert.ok(again.adventure, again.problems.join(" | "));
+  assert.equal(again.id, "rat-cellar-2");
+  assert.equal(R.registerAiAdventure(withOwnId(text)).adventure?.id, "rat-cellar-3");
+  // The usual case: the file names no id and it comes from the title.
+  const untold = R.registerAiAdventure(withOwnId(text.replace(/^- id:.*\n/m, "").replace(/^# .*$/m, "# The Rat-Cellar-2")));
+  assert.ok(untold.adventure, untold.problems.join(" | "));
+  const twice = R.registerAiAdventure(withOwnId(text.replace(/^- id:.*\n/m, "").replace(/^# .*$/m, "# The Rat-Cellar-2")));
+  assert.ok(twice.adventure, twice.problems.join(" | "));
+  assert.notEqual(twice.id, untold.id);
+  const free = text.replace("- id: rat-cellar", "- id: somewhere-new");
+  assert.equal(withOwnId(free), free, "an id that is free stays");
 });
 
 // ---------------------------------------------------------------------------

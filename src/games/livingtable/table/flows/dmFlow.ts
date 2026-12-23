@@ -198,7 +198,8 @@ export function installDmFlow(tc: TableCtx): void {
       tc.dmCtl = null;
       tc.busy = false;
       tc.skipping = false;
-      if (outcome.code === "not_granted" || outcome.code === "sampling_disabled") {
+      // Not when the person said no, or let the question pass: ConjureOS asks again, or they change it in Settings, and the next ask finds out.
+      if (outcome.code === "sampling_disabled") {
         tc.sampleState = "none";
         tc.dmStatus = outcome.message;
       }

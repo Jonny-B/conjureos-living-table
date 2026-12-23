@@ -12,6 +12,7 @@ import { writeAdventure as writeAiAdventure, type AdventureWriterContext, type C
 import { heroHook, sceneOf, startingKitFor } from "../../adventures/types";
 import { ARCHETYPE_LABEL, ROOM_CHOICES, ROOM_FLOOR, awakeHostiles, isRec, newPlay, roomLabel, type RoomChoice } from "../state";
 import { adventureAssets } from "../catalog";
+import { askFailureWords } from "../dmCore";
 import { type ArchetypeId } from "../../characters/equipmentTypes";
 import {
   TEMPLATE_FILE,
@@ -20,6 +21,7 @@ import {
   creatorStartFor,
   kitWords,
   registerAiAdventure,
+  withOwnId,
   startCardsFor,
   type BenchAdventure,
 } from "../adventureCatalog";
@@ -48,6 +50,9 @@ export function installAdventureStart(tc: TableCtx): void {
     two: "The same two rooms with a goblin and a skeleton, each with its own hit points, dice and turn. No story.",
   };
 
+  /** What the writer is doing now, for a start screen opened while it works. */
+  let writing: { state: { stage: string; canCancel: boolean }; cancel: () => void } | null = null;
+
   function showStart(): void {
     tc.closeViews();
     closeScreens();
@@ -64,6 +69,8 @@ export function installAdventureStart(tc: TableCtx): void {
       // Where the host has a main menu, the list has a way back to it.
       ...(tc.host.env.mainMenu ? { onMenu: () => tc.openMainMenu() } : {}),
     });
+    // An adventure is still being written (the list was left and opened again): it says so, and is not asked for twice.
+    if (tc.writerCtl && writing) tc.startScr.setWriting(writing.state, writing.cancel);
     tc.viewsChanged();
   }
 
@@ -119,13 +126,15 @@ export function installAdventureStart(tc: TableCtx): void {
           reject(new Error(writerFailureWords(e)));
         }
       });
-    screen.setWriting({ stage: "Starting the writer", canCancel: true }, cancel);
+    const say = (stage: string): void => {
+      writing = { state: { stage, canCancel: true }, cancel };
+      if (tc.alive && tc.startScr && !ctl.signal.aborted) tc.startScr.setWriting(writing.state, cancel);
+    };
+    say("Starting the writer");
     let result: Awaited<ReturnType<typeof writeAiAdventure>>;
     try {
       result = await writeAiAdventure(complete, { premise, length: "short" }, writerContext(), {
-        onProgress: (stage) => {
-          if (tc.alive && tc.startScr && !ctl.signal.aborted) tc.startScr.setWriting({ stage, canCancel: true }, cancel);
-        },
+        onProgress: say,
       });
     } catch (e) {
       result = { ok: false, errors: [`The writer could not finish: ${writerFailureWords(e)}`] };
@@ -143,7 +152,7 @@ export function installAdventureStart(tc: TableCtx): void {
       now?.setProblems([...result.errors, "Nothing was kept. You can try again, or change the idea."]);
       return;
     }
-    const entry = registerAiAdventure(result.markdown);
+    const entry = registerAiAdventure(withOwnId(result.markdown));
     if (!entry.adventure) {
       now?.setWriting(null);
       now?.setProblems([...entry.problems, "Nothing was kept. You can try again, or change the idea."]);
@@ -163,13 +172,7 @@ export function installAdventureStart(tc: TableCtx): void {
   }
 
   /** A sample failure in plain words (raw provider text is never shown). */
-  function writerFailureWords(e: unknown): string {
-    const code = isRec(e) && typeof e.code === "string" ? e.code : "";
-    if (code === "not_granted") return "Claude has not been allowed to write for you here.";
-    if (code === "rate_limited") return "Claude needs a moment. Try again shortly.";
-    if (code === "cancelled") return "The writer was stopped.";
-    return "Claude could not answer.";
-  }
+  const writerFailureWords = (e: unknown): string => (isRec(e) && e.code === "cancelled" ? "The writer was stopped." : askFailureWords(e, "The writer"));
 
   /** After an adventure is picked: a quick start for each class that can be played (the adventure's own hook and kit for it), or the creator. */
   function showHero(entry: BenchAdventure): void {

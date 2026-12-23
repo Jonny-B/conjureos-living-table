@@ -2,7 +2,7 @@
  * The start screen: adventure cards, test rooms and the AI adventure writer card.
  */
 import type { StartScreenOptions, StartScreen, StartWriting, StartRoom } from "./overlayTypes";
-import { el, spriteCanvas } from "./domKit";
+import { el, secondOfDouble, spriteCanvas } from "./domKit";
 import { PX } from "./overlayTheme";
 import type { WriteStage, StartCard, WriteEvent } from "./screenHelpers";
 import { startCards, startRooms, PREMISE_MAX, premiseReady, cardBadge, excerpt, problemLines, writingLine, nextWriteStage, tidy } from "./screenHelpers";
@@ -20,6 +20,8 @@ export function installStartScreen(oc: OverlayCtx): void {
     const rooms = startRooms(sopts.sandboxes);
     let stage: WriteStage = "closed";
     let writing: StartWriting | null = null;
+    /** When the card last changed its buttons: a button that has just come up where another was takes no press from the same double click. */
+    let changedAt = -Infinity;
     let cancelFn: (() => void) | undefined;
     let cancelling = false;
     const ta = el("textarea", "lto-ta");
@@ -226,14 +228,17 @@ export function installStartScreen(oc: OverlayCtx): void {
       } else if (stage === "confirm") {
         const yes = oc.sbtn(row, "Yes, write it", "yes", true);
         yes.dataset.ltoYes = "";
-        yes.addEventListener("click", () => step("yes"));
+        yes.addEventListener("click", (e) => {
+          if (!secondOfDouble(e, changedAt)) step("yes");
+        });
         oc.sbtn(row, "Not yet", "back").addEventListener("click", () => step("back"));
       } else if (writing?.canCancel) {
         const cancel = oc.sbtn(row, "Cancel", "cancel");
         cancel.dataset.ltoCancel = "";
         cancel.disabled = cancelling;
-        cancel.addEventListener("click", () => {
-          if (cancelling) return;
+        cancel.addEventListener("click", (e) => {
+          // The second click of "Yes, write it" lands here: it would stop, and lose, what the first one just paid for.
+          if (cancelling || secondOfDouble(e, changedAt)) return;
           cancelling = true;
           s.rebuild();
           cancelFn?.();
@@ -265,6 +270,7 @@ export function installStartScreen(oc: OverlayCtx): void {
       if (r.fire || stage !== "form") writeProblems = [];
       if (r.fire) sopts.onWrite(ta.value.trim());
       if (stage === was) return;
+      changedAt = performance.now();
       s.rebuild();
       const target = stage === "form" ? pick("premise") : stage === "confirm" ? pick("back") : stage === "closed" ? pick("ai") : (pick("cancel") ?? pick("ai"));
       target?.focus({ preventScroll: true });

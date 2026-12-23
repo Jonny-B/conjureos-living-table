@@ -475,7 +475,7 @@ test("askDm marks a truncated answer in the repair message", async () => {
 test("askDm maps sample error codes to short player-facing words", async () => {
   const run = async (code: string) => askDm(fakeSample([{ code, message: "RAW PROVIDER TEXT sk-ant-123", text: "partial" }]).sample, makeView(), ASK, CTX);
   const cases: [string, string][] = [
-    ["not_granted", "The DM needs your permission to use Claude."],
+    ["not_granted", "The DM needs your permission to use AI."],
     ["rate_limited", "The DM needs a moment. Try again shortly."],
     ["upstream_error", "The DM could not answer. Try again."],
     ["session_expired", "The DM could not answer. Try again."],

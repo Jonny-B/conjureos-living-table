@@ -6,7 +6,7 @@
  * What is not finished is kept too when it was paid for. While the DM is asked, the save holds the question; when the answer has come, the
  * save holds the answer until it has been played out, and going back to that save plays it.
  */
-import { validateDmReply, parseDmText, validationContextFor, type DmAsk, type DmOption, type DmReply } from "../dmCore";
+import { readDmReply, validationContextFor, type DmAsk, type DmOption, type DmReply } from "../dmCore";
 import { dmViewFor } from "../dmScene";
 import { heroDown, type PlayState } from "../state";
 import { pendingReplyOf, toSnapshot, type PlaySnapshot } from "../snapshot";
@@ -79,7 +79,7 @@ export function installKeepPlace(tc: TableCtx): void {
     const kept = pendingReplyOf(data);
     if (!kept || heroDown(p)) return null;
     try {
-      const checked = validateDmReply(parseDmText(kept.raw), validationContextFor(dmViewFor(p)));
+      const checked = readDmReply(kept.raw, validationContextFor(dmViewFor(p)));
       return checked.ok ? { ask: kept.ask, reply: checked.reply, raw: kept.raw } : null;
     } catch {
       return null;

@@ -384,11 +384,15 @@ test("the writer may spend two repair rounds and no more", async () => {
 
 test("provider errors become codes dmCore's failFor reads, and raw provider text never reaches the player", async () => {
   const cases: [string, string, string][] = [
-    ["app does not have ai.complete permission", "not_granted", "The DM needs your permission to use Claude."],
+    ["app does not have ai.complete permission", "not_granted", "The DM needs your permission to use AI."],
+    ["You did not allow The Living Table to use AI for text.", "not_granted", "ConjureOS says: You did not allow The Living Table to use AI for text."],
     ["ai.complete rate limit (burst): too many AI calls from this app", "rate_limited", "The DM needs a moment. Try again shortly."],
-    ["You're out of credits. Top up in Settings, or add your own Anthropic key.", "out_of_credits", "The DM could not answer. Try again."],
-    ["ai timeout", "timeout", "The DM could not answer. Try again."],
-    ["ai.complete blocked: ConjureOS is in the background", "not_foreground", "The DM could not answer. Try again."],
+    ["You're out of credits. Top up in Settings, or add your own Anthropic key.", "out_of_credits", "ConjureOS says: You're out of credits. Top up in Settings, or add your own Anthropic key."],
+    ["Daily free-tier limit reached. Add your own Anthropic key in Settings, or wait for the daily reset.", "out_of_credits", "ConjureOS says: Daily free-tier limit reached. Add your own Anthropic key in Settings, or wait for the daily reset."],
+    ["The Living Table reached the 50 credit budget you set for this month.", "app_budget", "ConjureOS says: The Living Table reached the 50 credit budget you set for this month."],
+    ["budget {\"raw\":1} sk-ant-secret", "app_budget", "The DM cannot answer: this app has reached the limit set for it in ConjureOS."],
+    ["ai timeout", "timeout", "The DM took too long to answer, so nothing changed. Try again."],
+    ["ai.complete blocked: ConjureOS is in the background", "not_foreground", "The DM did not get the question, because this window was not in view. Ask again."],
     ["Anthropic 529 overloaded sk-ant-secret-detail", "upstream_error", "The DM could not answer. Try again."],
   ];
   for (const [text, code, words] of cases) {
@@ -403,6 +407,8 @@ test("provider errors become codes dmCore's failFor reads, and raw provider text
   }
   assert.equal(codeForError("something odd"), "upstream_error");
   assert.equal(codeForError({ code: "rate_limited" }), "rate_limited");
+  assert.equal(codeForError(Object.assign(new Error("This app is using all of its budget right now."), { code: "app_budget_busy" })), "rate_limited", "busy is not used up");
+  assert.equal(codeForError(Object.assign(new Error("Used."), { code: "app_budget_exhausted" })), "app_budget");
 });
 
 test("one call at a time: a second ask while one runs is refused and nothing extra is sent", async () => {
@@ -581,4 +587,83 @@ test("the files of this lane carry no dash characters and none of the bench's di
     assert.doesNotMatch(text, DASH, f);
     assert.ok(!text.includes("asset-" + "bench"), f);
   }
+});
+
+// ---- what a call is spent on (bug hunt D8) --------------------------------------------------------------------
+
+test("an answer whose only slips are in its words is mended, not sent back for a second paid call", async () => {
+  const long = "Ask the smith what he knows about the bell under the old chapel";
+  const sloppy = {
+    narration: "You kneel by the grate and listen.",
+    speaker: "",
+    cost: "free",
+    effects: [{ type: "give", item: "a brass key", desc: "A small key. ".repeat(30) }],
+    check: {
+      skill: "Perception",
+      dc: 12,
+      success: { narration: "Water, far below.", effects: [], options: [{ label: long, say: `I ask. ${"And again. ".repeat(20)}` }, { label: "Leave it", say: "I leave it", act: "leave" }, "wait"] },
+      failure: { narration: "Nothing.", effects: [{ type: "harm", dice: "1d4" }] },
+    },
+    remember: ["one", "two", 3, "three ".repeat(40), "four"],
+    talkedTo: "nobody",
+  };
+  const f = fake().next(JSON.stringify(sloppy));
+  const dm = createGameDm({ complete: f.complete });
+  const view = makeView();
+  const out = await askDm(dm.sampler, view, ASK, validationContextFor(view));
+  assert.equal(f.calls.length, 1, "one call");
+  assert.ok(out.ok, JSON.stringify(out));
+  const check = out.reply.check!;
+  assert.equal(check.why, "Perception");
+  assert.equal(check.dc, 12);
+  const options = check.success.options!;
+  assert.equal(options.length, 2);
+  assert.ok(options[0]!.label.length <= 32 && long.startsWith(options[0]!.label.replace(/\.\.$/, "")), options[0]!.label);
+  assert.equal(options[1]!.act, undefined, "a button the game does not have is left out");
+  assert.equal(out.reply.remember?.length, 3);
+  assert.equal(out.reply.talkedTo, undefined);
+});
+
+test("what the rules read is still never guessed at: a bad die, id or difficulty goes back, and a second bad answer is refused", async () => {
+  for (const bad of [
+    { effects: [{ type: "heal", dice: "20d20" }] },
+    { effects: [{ type: "remove", id: "throne" }] },
+    { effects: [], check: { skill: "Perception", dc: 90, why: "listen", success: { narration: "a", effects: [] }, failure: { narration: "b", effects: [] } } },
+    { effects: [{ type: "give", item: "Luckstone", desc: "Sharp." }] },
+  ]) {
+    const text = JSON.stringify({ narration: "x", cost: "free", ...bad });
+    const f = fake().next(text).next(text);
+    const dm = createGameDm({ complete: f.complete });
+    const view = makeView();
+    const out = await askDm(dm.sampler, view, ASK, validationContextFor(view));
+    assert.equal(f.calls.length, 2);
+    assert.equal(!out.ok && out.code, "invalid_reply");
+  }
+});
+
+test("a repair refused because the window went out of view waits for it, so the answer already paid for is not thrown away", async () => {
+  const hidden = new Error("ai.complete blocked: ConjureOS is in the background");
+  const f = fake().next("not json").next(hidden).next(hidden).next(JSON.stringify({ narration: "Done.", cost: "free", effects: [] }));
+  const dm = createGameDm({ complete: f.complete, outOfViewWaitMs: 5 });
+  const view = makeView();
+  const out = await askDm(dm.sampler, view, ASK, validationContextFor(view));
+  assert.ok(out.ok, JSON.stringify(out));
+  assert.equal(f.calls.length, 4);
+  assert.equal(dm.busy(), false);
+
+  // The first ask of a job is not waited for: nothing is paid yet, and the player is told.
+  const g = fake().next(hidden);
+  const dm2 = createGameDm({ complete: g.complete, outOfViewWaitMs: 5 });
+  const first = await askDm(dm2.sampler, view, ASK, validationContextFor(view));
+  assert.equal(!first.ok && first.code, "not_foreground");
+
+  // Cancel ends the wait.
+  const h = fake().next("not json").next(hidden).next(hidden).next(hidden);
+  const dm3 = createGameDm({ complete: h.complete, outOfViewWaitMs: 60_000 });
+  const ctl = new AbortController();
+  const waiting = askDm(dm3.sampler, view, ASK, validationContextFor(view), { signal: ctl.signal });
+  await new Promise((r) => setTimeout(r, 20));
+  ctl.abort();
+  const stopped = await waiting;
+  assert.equal(!stopped.ok && stopped.code, "cancelled");
 });

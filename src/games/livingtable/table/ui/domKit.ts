@@ -146,3 +146,11 @@ export function spriteCanvas(rows: readonly string[], colors: Record<string, str
 }
 
 export const CARET_DOWN = ["ooooooooo", "oCCCCCCCo", ".oCCCCCo.", "..oCCCo..", "...oCo...", "....o...."];
+
+/** How soon after a button came up a press on it is still the double click that brought it up. */
+const DOUBLE_MS = 400;
+
+/** Whether a click on a button that has just come up (at `since`, performance.now) is the second half of the double click that brought it up. */
+export function secondOfDouble(e: Pick<MouseEvent, "detail">, since: number): boolean {
+  return e.detail > 1 || performance.now() - since < DOUBLE_MS;
+}
