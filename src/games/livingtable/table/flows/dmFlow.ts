@@ -4,8 +4,8 @@
 import { packInfo } from "../../inventory/itemInfo";
 import { type DmExchange } from "../../session/adventureExport";
 import { isPlayersTurn } from "../../menu/combatRound";
-import { type PackSection } from "../ui/overlay";
-import { askDm, validationContextFor, type DmAsk, type SampleFn } from "../dmCore";
+import { type NarrationHandle, type PackSection } from "../ui/overlay";
+import { askDm, validationContextFor, type DmAsk, type DmReply, type SampleFn } from "../dmCore";
 import { itemCount, itemTip, sheetItemKey } from "../ui/sheet";
 import { DM_JOURNAL_KEEP, DOWN_NOTE, NOT_SEEN, awakeHostiles, creatureById, heroDown, type PlayState, type XY } from "../state";
 import { itemCardFor } from "../gearLoot";
@@ -158,18 +158,14 @@ export function installDmFlow(tc: TableCtx): void {
     if (p.round && !isPlayersTurn(p.round)) return tc.refuse("Wait for your turn.");
     const sample = peekSample() ?? tc.sampleFn;
     if (!sample) return tc.refuse(NO_DM);
-    // Kept so a cancel can put the suggested moves and the Log back as they were.
+    // Kept so an ask that comes to nothing can put the suggested moves (and a cancel the Log) back as they were.
     const prevOptions = p.options;
     tc.clearOptions();
     const yourLine = { text: ask.kind === "freehand" ? `You: ${ask.text.slice(0, 300)}` : `You look closely at ${ask.what}.`, tone: "plain" as const };
     p.log.push(yourLine);
-    const ctl = new AbortController();
-    tc.dmCtl = ctl;
+    tc.keepAsked(p, ask, prevOptions);
+    const ctl = takeTable();
     tc.dmThinking = true;
-    tc.busy = true;
-    tc.skipping = false;
-    tc.walkQueue.length = 0;
-    tc.onArrive = null;
     // The box shows "..." until the model's narration starts to stream in.
     const handle = tc.overlay.narrate({ text: "" });
     tc.renderHud();
@@ -213,18 +209,44 @@ export function installDmFlow(tc: TableCtx): void {
           p.log.splice(at, 1);
           if (tc.said > at) tc.said -= 1;
         }
-        p.options = prevOptions;
       } else {
         // The Log says it too, so a reply that was thrown away (and why the board did not change) is on the record.
         p.log.push({ text: outcome.code === "invalid_reply" ? "The DM's answer could not be used, so nothing changed." : outcome.message, tone: "plain" });
         tc.refuse(outcome.message);
       }
+      p.options = prevOptions;
       tc.refreshAll();
       return;
     }
+    tc.keepAnswer(p, ask, outcome.raw);
+    await playOut(p, ctl, ask, outcome.reply, handle, exchange.current);
+  }
+
+  /** The table is taken for a DM turn: nothing else moves until it is over. */
+  function takeTable(): AbortController {
+    const ctl = new AbortController();
+    tc.dmCtl = ctl;
+    tc.busy = true;
+    tc.skipping = false;
+    tc.walkQueue.length = 0;
+    tc.onArrive = null;
+    return ctl;
+  }
+
+  /** An answer that was in the save when the window closed: played as it would have been then, without asking again. */
+  async function playKeptAnswer(p: PlayState, kept: { ask: DmAsk; reply: DmReply; raw: string }): Promise<void> {
+    if (tc.dmCtl || tc.busy) return;
+    const ctl = takeTable();
+    tc.clearOptions();
+    tc.renderHud();
+    await playOut(p, ctl, kept.ask, kept.reply, tc.overlay.narrate({ text: "" }), null);
+  }
+
+  /** The second half of a DM turn: play the reply, then whatever it started. */
+  async function playOut(p: PlayState, ctl: AbortController, ask: DmAsk, reply: DmReply, handle: NarrationHandle, journal: DmExchange | null): Promise<void> {
     let woken: string[] = [];
     try {
-      woken = await tc.playReply(p, ctl, ask, outcome.reply, handle, exchange.current);
+      woken = await tc.playReply(p, ctl, ask, reply, handle, journal);
     } catch (err) {
       console.error("DM turn failed", err);
     }
@@ -250,4 +272,5 @@ export function installDmFlow(tc: TableCtx): void {
   tc.packSections = packSections;
   tc.examineAt = examineAt;
   tc.runDm = runDm;
+  tc.playKeptAnswer = playKeptAnswer;
 }

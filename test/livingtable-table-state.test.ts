@@ -139,14 +139,14 @@ test("a test room survives a save: hero, both creatures, the door, the DM's leav
   assert.deepEqual(q.extraProps, p.extraProps);
   assert.equal(q.doorOpen, true);
   assert.notEqual(q.boardEpoch, p.boardEpoch, "a loaded board is a new board to every cache");
-  assert.deepEqual(q.options, [], "the DM's suggested moves are not saved");
+  assert.deepEqual(q.options, [], "there were no suggested moves, and there are none");
   assert.equal(q.round, null);
 });
 
 test("what only the picture needs is not in a save, and what was explored is", () => {
   const p = newPlay("fantasy", knight, "floor_stone");
   const snap = toSnapshot(p) as unknown as Record<string, unknown>;
-  for (const k of ["heroActor", "exploredRev", "note", "options", "dmJournal", "rollJournal", "adventurePending", "boardEpoch"]) assert.ok(!(k in snap), `${k} is left out`);
+  for (const k of ["heroActor", "exploredRev", "note", "dmJournal", "rollJournal", "adventurePending", "boardEpoch"]) assert.ok(!(k in snap), `${k} is left out`);
   assert.equal(typeof snap.explored, "string");
   const q = roundTrip(p);
   assert.deepEqual(Array.from(q.explored), Array.from(p.explored));

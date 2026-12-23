@@ -284,7 +284,7 @@ export const specs = [
       await d.dismissDialogue().catch(() => {});
       const body = (id, x, y) => ({ id, name: "Rat", at: { x, y }, items: [], looted: false, harvested: false, beast: true, engineLootRolled: true, token: "token_rat" });
       // Every copy of the game on the server has them, so Continue finds them whichever copy it opens.
-      for (const save of g.platform.saves.values()) save.payload.data.bodies = [body("rat_body_1", 4, 5), body("rat_body_2", 5, 6)];
+      for (const save of g.platform.saves.values()) if (save.payload?.data) save.payload.data.bodies = [body("rat_body_1", 4, 5), body("rat_body_2", 5, 6)];
       // The device forgets what it kept, so the game comes back from the server copies and nothing else.
       await g.page.evaluate(() => {
         try {
@@ -424,6 +424,7 @@ specs.push(
       await d.rest();
       await d.dismissDialogue().catch(() => {});
       for (const save of g.platform.saves.values()) {
+        if (!save.payload?.data) continue; // the account's own tag is no save
         save.payload.data.hero.currentHp = 3;
         save.payload.data.potions = Math.max(1, save.payload.data.potions ?? 0);
       }

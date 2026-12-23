@@ -121,7 +121,7 @@ export function installHudWiring(tc: TableCtx): void {
     if (down) {
       // Down: go back to a save, or start the scene again, as the two next moves (keys 1 and 2, full width: the labels are long for the dock's
       // two-column grid).
-      actions.push({ id: "load:last", label: "Load last save", key: "1", kind: "suggestion", enabled: free && !tc.busy && tc.session.saves.list().length > 0 });
+      actions.push({ id: "load:last", label: "Load last save", key: "1", kind: "suggestion", enabled: free && !tc.busy && tc.session.saves.find("last") !== undefined });
       actions.push({ id: "reset", label: "Reset scene", key: "2", kind: "suggestion", enabled: free && !tc.busy });
     } else {
       actions.push(
@@ -161,6 +161,7 @@ export function installHudWiring(tc: TableCtx): void {
 
   function refreshAll(): void {
     const p = tc.st();
+    tc.placeChanged();
     renderHud();
     tc.stage.invalidate();
     // The host hears of every new sheet (a hit, a potion, a find, a new hero) as it lands.

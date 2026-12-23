@@ -509,8 +509,9 @@ test("gameStorage: a store that refuses writes never throws; the failure is kept
   const s = createGameStorage({ store: full, onError: (m) => seen.push(m) });
   assert.doesNotThrow(() => s.saves.write("a", "x"));
   assert.doesNotThrow(() => s.aiAdventures.write(["y"]));
-  assert.equal(s.lastError(), "QuotaExceededError");
-  assert.deepEqual(seen, ["QuotaExceededError", "QuotaExceededError"]);
+  // In words a player can use, never the browser's own exception.
+  assert.match(s.lastError() ?? "", /^This device is not keeping your game/);
+  assert.deepEqual(seen, [s.lastError(), s.lastError()]);
   const ok = memStore();
   const s2 = createGameStorage({ store: ok });
   s2.saves.write("a", "x");
@@ -522,7 +523,7 @@ test("gameStorage: no storage at all (a private window, or none under Node) read
   assert.equal(s.saves.read("a"), null);
   assert.deepEqual(s.aiAdventures.read(), []);
   assert.doesNotThrow(() => s.saves.write("a", "x"));
-  assert.match(s.lastError() ?? "", /not keeping data/);
+  assert.match(s.lastError() ?? "", /^This device is not keeping your game/);
   // Under plain Node there is no localStorage: the default store resolves to nothing and behaves the same.
   const dflt = createGameStorage();
   assert.equal(dflt.saves.read("a"), null);

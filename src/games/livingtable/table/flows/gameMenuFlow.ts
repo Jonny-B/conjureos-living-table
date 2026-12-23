@@ -51,7 +51,8 @@ export function installGameMenu(tc: TableCtx): void {
       artSig: tc.host.art.signature(),
       journal: adv ? (journalFor(p) ?? null) : null,
       log: p.log.map((l) => ({ text: l.text, tone: l.tone })),
-      saves: tc.session.saves.list().map((sv) => ({ id: sv.id, label: saveLabel(sv), detail: saveDetail(sv), canLoad: free })),
+      // The running game is not a save to go back to while it is the one being played.
+      saves: tc.session.saves.list().filter((sv) => tc.session.atStart || sv.id !== tc.session.kept?.id).map((sv) => ({ id: sv.id, label: saveLabel(sv), detail: saveDetail(sv), canLoad: free })),
       settings: { textSpeed: tc.textSpeed, textStyle: tc.textStyle, rollMyself: tc.rollMyself, zoom: s.zoom ?? null, autoEndTurn: s.autoEndTurn !== false },
       ...(tc.exportStatus ? { exportStatus: tc.exportStatus } : {}),
       ...(tc.exportCopyShown ? { exportCopy: true } : {}),

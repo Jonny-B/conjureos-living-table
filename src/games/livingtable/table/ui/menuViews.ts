@@ -233,7 +233,7 @@ export function savesView(kit: ViewKit, saves: readonly HudSave[], prevScroll: n
   list.dataset.tab = "saves";
   if (saves.length === 0) {
     const row = el("div", "lto-hud-logrow");
-    row.append(kit.text("No saves yet. Rest to save, and every scene start is a checkpoint.", "line", 18));
+    row.append(kit.text("No saves yet. The game keeps your place as you play. A rest and every new place add a save to go back to.", "line", 18));
     list.append(row);
   }
   // Under SAVES_NARROW_PX the Load button goes under the save's words (they would crowd it) and the words take the whole row.

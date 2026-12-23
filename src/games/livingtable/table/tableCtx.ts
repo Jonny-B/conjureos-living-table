@@ -22,7 +22,7 @@ import type {
   TextSpeed,
   TextStyle,
 } from "./ui/overlay";
-import type { DmAsk, DmReply, SampleFn } from "./dmCore";
+import type { DmAsk, DmOption, DmReply, SampleFn } from "./dmCore";
 import type { DiceTray, DieKind, RollRequest } from "./ui/dice";
 import type { CreationView, SheetExtras, SheetView } from "./ui/sheet";
 import type { Actor } from "./ui/cast";
@@ -55,7 +55,7 @@ export interface TableCtx {
   heroIds: ArchetypeId[];
   unbinds: Array<() => void>;
   carry: (from: PlayState | null, to: PlayState, why: string) => void;
-  addSavePoint: (p: PlayState, kind: SaveKind, label: string) => void;
+  addSavePoint: (p: PlayState, kind: Exclude<SaveKind, "current">, label: string) => void;
   artSize: (template: TemplateGenre) => number;
   textStyle: TextStyle;
   rollMyself: boolean;
@@ -201,6 +201,15 @@ export interface TableCtx {
   loadSave: (id: string) => void;
   resetScene: () => void;
   pickOption: (i: number) => void;
+  // ---- src/games/livingtable/table/flows/keepPlace.ts
+  /** Something in the scene may have changed: look at it, and keep the place, when the table is next free. */
+  placeChanged: () => void;
+  keepPlace: (now: number) => void;
+  keepPlaceNow: () => void;
+  keepAsked: (p: PlayState, ask: DmAsk, options: readonly DmOption[]) => void;
+  keepAnswer: (p: PlayState, ask: DmAsk, raw: string) => void;
+  placeLoaded: (p: PlayState, save: { id: string; kind: string }) => void;
+  answerIn: (p: PlayState, data: unknown) => { ask: DmAsk; reply: DmReply; raw: string } | null;
   // ---- src/games/livingtable/table/flows/dmFlow.ts
   sampleState: SampleState;
   sampleFn: SampleFn | null;
@@ -218,6 +227,7 @@ export interface TableCtx {
   packSections: (p: PlayState) => PackSection[];
   examineAt: (at: XY) => void;
   runDm: (first: DmAsk) => Promise<void>;
+  playKeptAnswer: (p: PlayState, kept: { ask: DmAsk; reply: DmReply; raw: string }) => Promise<void>;
   // ---- src/games/livingtable/table/flows/dmReply.ts
   playReply: (p: PlayState, ctl: AbortController, ask: DmAsk, reply: DmReply, streaming: NarrationHandle, journal: DmExchange | null) => Promise<string[]>;
   // ---- src/games/livingtable/table/flows/menuFlow.ts

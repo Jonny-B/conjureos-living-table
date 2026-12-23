@@ -16,7 +16,7 @@
  * What the server holds, one row per key (kinds and limits are the games-db contract):
  *
  *   s:<save id>   one row per save point, kind rest | checkpoint | manual, payload the SavePoint
- *   current       the newest save point again, kind "current", rewritten whenever a newer one exists
+ *   current       the newest save of all, kind "current": while a game runs that is the running game itself, which has no row of its own
  *   ai:<hash>     one row per written adventure, kind ai-adventure, payload { text }
  *   owner         a random tag in the label, made by the first device that saved: how a device knows this is the account its copy came from
  *
@@ -33,8 +33,9 @@
  * Reconciling is union, never overwrite: a save only on the server is pulled in, a save
  * only here is pushed up (that is also the migration of saves made before this change:
  * the first sync uploads them, and after that they count as held), and the per-kind
- * keep counts (savePoints.ts SAVES_KEEP) trim the union newest first. A server row this
- * build cannot read (another save version) is left alone, never deleted.
+ * keep counts (savePoints.ts SAVES_KEEP) trim the union newest first. There is one
+ * running game: when two devices each played on, the newer stays it and the other is
+ * set aside as a save. A server row this build cannot read (another save version) is left alone, never deleted.
  *
  * Local keys, all the table's own (the manifest cache keeps `livingtable:manifest:v3:*`
  * and the bench keeps `livingtable-bench-*`, which this never reads):
@@ -59,7 +60,7 @@ import {
   type LtSaveMeta,
   type LtSaveRow,
 } from "../../../../bridge/gamesApi";
-import { parseSaves, serializeSaves, type SavePoint } from "../../session/savePoints";
+import { gameIdOf, parseSaves, serializeSaves, setAside, type SavePoint } from "../../session/savePoints";
 import type { TableStorage } from "../host";
 
 /** The version of every envelope this module writes. Bump it when an envelope's shape changes. */
@@ -269,6 +270,11 @@ export interface GameStorageOptions {
   remote?: SaveServer | null;
   /** How long `ready()` waits for the server before it lets the game start from the cache. Default 4000. */
   readyTimeoutMs?: number;
+  /**
+   * How long the running game (the save of kind "current", rewritten after every turn) waits before it goes to the server, so a walk is one
+   * call and not one per step. Default 5000; 0 sends it at once. Every other save goes at once.
+   */
+  autosaveMs?: number;
   /** How long after a failed push to try again. Default 30000; 0 turns the timer off (the next write, sync() or coming back online still retry). */
   retryMs?: number;
   /**
@@ -321,9 +327,17 @@ export interface GameStorage extends TableStorage {
 interface SyncEnv {
   /** The rows (s: and ai:) the server is believed to hold. */
   known: Set<string>;
-  /** The id of the save point the "current" row holds, and its time on the server. */
+  /**
+   * The rows this device took out of its own list (trimmed by the keep counts) and has still to take out of the account. Only these are ever
+   * deleted: a row that is merely not here (the browser dropped the saves, had no room for them, or this build cannot read them) is fetched.
+   */
+  dropped: Set<string>;
+  /** The id of the save point the "current" row holds, when that was saved, and its time on the server. */
   currentId: string | null;
+  currentAt: string | null;
   currentStamp: string | null;
+  /** The id last offered for the "current" row: when the answer was lost on the way, the row the server then has is this device's own. */
+  offeredId: string | null;
   /** Rows the server refused for good (too big, bad key), by key, with the reason code. They stay local and are not sent again. */
   rejected: Record<string, string>;
   /** True once a sync has gone through once: the older local saves have been offered to the server. */
@@ -332,7 +346,7 @@ interface SyncEnv {
   owner: string | null;
 }
 
-const emptyEnv = (): SyncEnv => ({ known: new Set(), currentId: null, currentStamp: null, rejected: {}, migrated: false, lastSyncedAt: null, owner: null });
+const emptyEnv = (): SyncEnv => ({ known: new Set(), dropped: new Set(), currentId: null, currentAt: null, currentStamp: null, offeredId: null, rejected: {}, migrated: false, lastSyncedAt: null, owner: null });
 
 /** A fast 53-bit string hash (cyrb53), base 36. Names a written adventure's row from its text. */
 export function hashText(text: string): string {
@@ -399,6 +413,7 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
   let message: string | null = null;
   let disposed = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let autosaveTimer: ReturnType<typeof setTimeout> | null = null; // the running game's next send
   let onlineHooked = false;
   let readyPromise: Promise<SyncResult> | null = null;
   let queuedPush: Promise<SyncResult> | null = null;
@@ -453,8 +468,11 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     const env = emptyEnv();
     if (raw) {
       if (Array.isArray(raw.known)) for (const k of raw.known) if (typeof k === "string") env.known.add(k);
+      if (Array.isArray(raw.dropped)) for (const k of raw.dropped) if (typeof k === "string") env.dropped.add(k);
       if (typeof raw.currentId === "string") env.currentId = raw.currentId;
+      if (typeof raw.currentAt === "string") env.currentAt = raw.currentAt;
       if (typeof raw.currentStamp === "string") env.currentStamp = raw.currentStamp;
+      if (typeof raw.offeredId === "string") env.offeredId = raw.offeredId;
       if (typeof raw.rejected === "object" && raw.rejected !== null && !Array.isArray(raw.rejected)) {
         // Refusals that speak of the deployment, not the row, are not carried to the next visit (it may be fixed by then).
         for (const [k, v] of Object.entries(raw.rejected)) if (typeof v === "string" && !PER_VISIT_CODES.has(v)) env.rejected[k] = v;
@@ -471,8 +489,11 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     // A failure here costs nothing but a repeat put (puts are idempotent); the saves themselves are reported when they fail.
     writeEnvelope(store(), TABLE_KEYS.sync, {
       known: [...env.known],
+      dropped: [...env.dropped],
       currentId: env.currentId,
+      currentAt: env.currentAt,
       currentStamp: env.currentStamp,
+      offeredId: env.offeredId,
       rejected: env.rejected,
       migrated: env.migrated,
       lastSyncedAt: env.lastSyncedAt,
@@ -591,13 +612,22 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     return env.owner !== null || env.known.size > 0 || env.currentId !== null;
   };
 
+  /** The running game has no row of its own: it is what the "current" row is for. */
+  const ownRow = (s: SavePoint): boolean => s.kind !== "current";
+
+  /** Whether the "current" row was turned down for what it held, and the newest save is another one now: then it is offered again. */
+  const currentParked = (env: SyncEnv, newest: SavePoint): boolean => {
+    const code = env.rejected[CURRENT_KEY];
+    return code !== undefined && (env.offeredId === newest.id || (code !== "unavailable" && PER_VISIT_CODES.has(code)));
+  };
+
   /** What still has to go to the server, by key, from the cache and the bookkeeping alone. */
-  const outstanding = (): { puts: string[]; deletes: string[]; current: boolean } => {
+  const outstanding = (): { puts: string[]; deletes: string[]; current: boolean; auto: boolean } => {
     const env = loadEnv();
     const d = desired();
     const want = new Set<string>();
     const puts: string[] = [];
-    for (const s of d.saves) {
+    for (const s of d.saves.filter(ownRow)) {
       const k = saveRowKey(s.id);
       want.add(k);
       if (!env.known.has(k) && !(k in env.rejected)) puts.push(k);
@@ -607,9 +637,20 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
       want.add(k);
       if (!env.known.has(k) && !(k in env.rejected)) puts.push(k);
     }
-    const deletes = [...env.known].filter((k) => !want.has(k));
+    const deletes = [...env.dropped].filter((k) => env.known.has(k) && !want.has(k));
     const newest = d.saves[0];
-    return { puts, deletes, current: newest !== undefined && env.currentId !== newest.id && !(CURRENT_KEY in env.rejected) };
+    const current = newest !== undefined && env.currentId !== newest.id && !currentParked(env, newest);
+    return { puts, deletes, current, auto: current && newest.kind === "current" };
+  };
+
+  /** The keys of everything here that has a row of its own. */
+  const rowKeys = (d: Desired): Set<string> => new Set([...d.saves.filter(ownRow).map((s) => saveRowKey(s.id)), ...d.ai.map(aiRowKey)]);
+  /** Remember what a write took out of the list (what was here before and is not now). */
+  const noteDropped = (before: ReadonlySet<string>): void => {
+    const env = loadEnv();
+    const now = rowKeys(desired());
+    for (const k of before) if (!now.has(k)) env.dropped.add(k);
+    for (const k of now) env.dropped.delete(k);
   };
 
   const pendingCount = (): number => {
@@ -676,6 +717,23 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     void sync();
   };
 
+  /**
+   * What is here and what came, with one running game among it. The server's takes the place of this device's when this device's had been
+   * sent (it was gone on from elsewhere). When it had not, both were played: the newer one stays the running game and the other is set aside.
+   */
+  const withRunning = (here: readonly SavePoint[], incoming: readonly SavePoint[], env: SyncEnv): SavePoint[] => {
+    const mine = here.find((s) => !ownRow(s));
+    const theirs = incoming.find((s) => !ownRow(s));
+    const others = incoming.filter((s) => s !== theirs);
+    if (!mine || !theirs) return [...here, ...incoming];
+    const newer = Date.parse(theirs.savedAt) > Date.parse(mine.savedAt);
+    // This device's own, from a put whose answer never came (or that it could not keep): one game, so the newer of the two.
+    if (theirs.id === env.offeredId) return newer ? [...here.filter((s) => s !== mine), theirs, ...others] : [...here, ...others];
+    if (mine.id === env.currentId) return [...(gameIdOf(mine) === gameIdOf(theirs) ? here.filter((s) => s !== mine) : setAside([...here, ...others], mine)), theirs, ...others];
+    const [keep, drop] = newer ? [theirs, mine] : [mine, theirs];
+    return [...setAside([...here, ...others], drop).filter((s) => s !== keep), keep];
+  };
+
   /** Pull the server's rows into the cache. Throws on any server failure (nothing is applied until every row has been read). */
   const pull = async (remote: SaveServer, result: SyncResult): Promise<void> => {
     const listed = await remote.list();
@@ -686,21 +744,24 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     const env = loadEnv();
     // What to fetch is decided from the cache as it is now; the merge below re-reads it after the last await.
     const early = desired();
-    const earlySaveKeys = new Set(early.saves.map((s) => saveRowKey(s.id)));
+    const earlySaveKeys = new Set(early.saves.filter(ownRow).map((s) => saveRowKey(s.id)));
     const earlyAiKeys = new Set(early.ai.map(aiRowKey));
     const fetchKeys: string[] = [];
     for (const k of meta.keys()) {
-      if (k.startsWith(SAVE_KEY_PREFIX) && !earlySaveKeys.has(k) && !env.known.has(k)) fetchKeys.push(k);
-      else if (k.startsWith(AI_KEY_PREFIX) && !earlyAiKeys.has(k) && !env.known.has(k)) fetchKeys.push(k);
+      if (env.dropped.has(k)) continue;
+      if (k.startsWith(SAVE_KEY_PREFIX) && !earlySaveKeys.has(k)) fetchKeys.push(k);
+      else if (k.startsWith(AI_KEY_PREFIX) && !earlyAiKeys.has(k)) fetchKeys.push(k);
     }
     const cur = meta.get(CURRENT_KEY);
-    const fetchCurrent = cur !== undefined && cur.updatedAt !== env.currentStamp;
+    // It is read when it changed, and when it holds something newer than anything here (this device could not keep what it sent).
+    const behind = env.currentAt !== null && !early.saves.some((s) => Date.parse(s.savedAt) >= Date.parse(env.currentAt as string));
+    const fetchCurrent = cur !== undefined && (cur.updatedAt !== env.currentStamp || behind);
     const rows = await Promise.all([...fetchKeys, ...(fetchCurrent ? [CURRENT_KEY] : [])].map(async (k) => [k, (await remote.get(k)).save] as const));
 
     // No await from here to the end: a save written while the gets were in flight is in the cache now, and the merge is made against it
     // (a snapshot taken before the awaits would overwrite that save, and it would never be pushed).
     const d = desired();
-    const localSaveKeys = new Set(d.saves.map((s) => saveRowKey(s.id)));
+    const localSaveKeys = new Set(d.saves.filter(ownRow).map((s) => saveRowKey(s.id)));
     const localAiKeys = new Set(d.ai.map(aiRowKey));
 
     // Saves: the union of what is here and what came, trimmed per kind, newest first.
@@ -724,8 +785,7 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     const incoming = [...fetchedSaveKeys.values()];
     if (currentPoint && !d.saves.some((s) => s.id === (currentPoint as SavePoint).id) && !incoming.some((s) => s.id === (currentPoint as SavePoint).id)) incoming.push(currentPoint);
     if (incoming.length > 0) {
-      const all = [...d.saves, ...incoming].sort(newestFirst);
-      const merged = parseSaves(serializeSaves(all));
+      const merged = parseSaves(serializeSaves(withRunning(d.saves, incoming, env).sort(newestFirst)));
       const sameList = merged.length === d.saves.length && merged.every((x, i) => x.id === d.saves[i]?.id);
       if (!sameList) {
         noteLocal(writeLocal(savesKey, "text", serializeSaves(merged)));
@@ -735,7 +795,9 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     }
     for (const k of fetchedSaveKeys.keys()) fetched.add(k);
     if (currentPoint) {
+      delete env.rejected[CURRENT_KEY];
       env.currentId = (currentPoint as SavePoint).id;
+      env.currentAt = (currentPoint as SavePoint).savedAt;
       env.currentStamp = cur?.updatedAt ?? null;
     }
 
@@ -755,13 +817,17 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     // What this device believes the server holds is now what the server lists, among the keys this device has a claim on (held before,
     // held here, or just read). A key the server lost (removed elsewhere) drops out, so a copy kept here is sent up again.
     const next = new Set<string>();
+    // What came and did not make the keep counts is dropped here like anything else that does not.
+    noteDropped(new Set([...localSaveKeys, ...fetchedSaveKeys.keys()]));
     for (const k of meta.keys()) {
       if (!k.startsWith(SAVE_KEY_PREFIX) && !k.startsWith(AI_KEY_PREFIX)) continue;
       if (env.known.has(k) || localSaveKeys.has(k) || localAiKeys.has(k) || fetched.has(k)) next.add(k);
     }
     env.known = next;
+    for (const k of env.dropped) if (!next.has(k)) env.dropped.delete(k);
     if (!meta.has(CURRENT_KEY) && env.currentId !== null) {
       env.currentId = null;
+      env.currentAt = null;
       env.currentStamp = null;
     }
     saveEnv();
@@ -772,7 +838,7 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
   const push = async (remote: SaveServer, result: SyncResult, reachedServer: boolean): Promise<string | null> => {
     const env = loadEnv();
     const d = desired();
-    const want = new Set<string>([...d.saves.map((s) => saveRowKey(s.id)), ...d.ai.map(aiRowKey)]);
+    const want = new Set<string>([...d.saves.filter(ownRow).map((s) => saveRowKey(s.id)), ...d.ai.map(aiRowKey)]);
     for (const k of Object.keys(env.rejected)) if (k !== CURRENT_KEY && !want.has(k)) delete env.rejected[k];
     let problem: string | null = null;
     let stop = false;
@@ -811,11 +877,12 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
       }
     };
 
-    for (const k of [...env.known].filter((x) => !want.has(x))) {
+    for (const k of outstanding().deletes) {
       if (stop) break;
       try {
         await remote.delete(k);
         env.known.delete(k);
+        env.dropped.delete(k);
         result.deleted += 1;
         answeredOk(k);
         saveEnv();
@@ -825,7 +892,7 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     }
     const rows: { key: string; kind: LtSaveKind; label: string; payload: unknown }[] = [];
     // Oldest first, so the server's newest-first order matches the saves'.
-    for (const s of [...d.saves].reverse()) rows.push({ key: saveRowKey(s.id), kind: s.kind, label: s.label.slice(0, 120), payload: s });
+    for (const s of d.saves.filter(ownRow).reverse()) rows.push({ key: saveRowKey(s.id), kind: s.kind, label: s.label.slice(0, 120), payload: s });
     for (const t of d.ai) rows.push({ key: aiRowKey(t), kind: "ai-adventure", label: aiLabel(t), payload: { text: t } });
     for (const r of rows) {
       if (stop) break;
@@ -841,11 +908,19 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
       }
     }
     const newest = d.saves[0];
-    if (!stop && newest && env.currentId !== newest.id && !(CURRENT_KEY in env.rejected)) {
+    if (!stop && newest && env.currentId !== newest.id && !currentParked(env, newest)) {
+      if (env.offeredId !== newest.id) {
+        // Another save than the one it was turned down (or failed) for.
+        delete env.rejected[CURRENT_KEY];
+        env.offeredId = newest.id;
+        saveEnv();
+      }
       try {
         const put = await remote.put(CURRENT_KEY, "current", newest.label.slice(0, 120), newest);
         env.currentId = newest.id;
+        env.currentAt = newest.savedAt;
         env.currentStamp = put.updatedAt;
+        delete env.rejected[CURRENT_KEY];
         result.pushed += 1;
         answeredOk(CURRENT_KEY);
         saveEnv();
@@ -887,7 +962,8 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
       return { ...result, ok: false, pending: pendingCount(), message: unanswered };
     }
     checkOwner();
-    if (mustLook()) doPull = true;
+    // The running game takes the place of the one the account holds, so what the account holds is read first: another device may have played on.
+    if (mustLook() || outstanding().auto) doPull = true;
     publish("syncing", null);
     let problem: string | null = null;
     let refusedByHost = false;
@@ -1003,11 +1079,36 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
 
   // ---- the table's interface
 
+  /** Send what waits, now. */
+  const sendNow = (): void => {
+    if (autosaveTimer === null) return;
+    clearTimeout(autosaveTimer);
+    autosaveTimer = null;
+    void requestFlush();
+  };
+
   const writeBook = (key: string, field: string, value: unknown, scope: boolean): void => {
+    const before = scope ? rowKeys(desired()) : null;
     noteLocal(writeLocal(key, field, value));
+    if (before) {
+      const had = loadEnv().dropped.size;
+      noteDropped(before);
+      if (loadEnv().dropped.size !== had) saveEnv();
+    }
     if (scope && server() && !awaitingOwner()) {
+      const o = outstanding();
+      const wait = o.auto && o.puts.length === 0 && o.deletes.length === 0 ? (opts.autosaveMs ?? 5000) : 0;
+      if (o.auto && (retryTimer !== null || unanswered !== null)) {
+        // The account is out of reach and the retry is set: it takes this one along, and the line goes on saying so.
+        if (localFailure) publish("error", localFailure);
+        return;
+      }
       publish("syncing", null);
-      void requestFlush();
+      if (wait <= 0) void requestFlush();
+      else if (autosaveTimer === null) {
+        autosaveTimer = setTimeout(sendNow, wait);
+        (autosaveTimer as { unref?: () => void }).unref?.();
+      }
     } else if (!server() || awaitingOwner()) {
       idleStatus();
     }
@@ -1039,6 +1140,7 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     ownedCache,
     ownerKnown: sync,
     flush: requestFlush,
+    saveNow: sendNow,
     status: snapshotStatus,
     onStatus(cb) {
       statusListeners.add(cb);
@@ -1049,6 +1151,7 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
       return () => void changeListeners.delete(cb);
     },
     dispose() {
+      sendNow();
       disposed = true;
       if (retryTimer !== null) clearTimeout(retryTimer);
       retryTimer = null;

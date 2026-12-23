@@ -66,7 +66,7 @@ export function installMainMenu(tc: TableCtx, ui: { open: typeof openMainMenu } 
     if (t.kind === "game") return "Back to your game";
     if (t.kind === "save") {
       const save = tc.session.saves.find(t.id);
-      return save ? `Your newest save: ${saveLabel(save)}` : "";
+      return save ? (save.kind === "current" ? saveLabel(save) : `Your newest save: ${saveLabel(save)}`) : "";
     }
     return "";
   }

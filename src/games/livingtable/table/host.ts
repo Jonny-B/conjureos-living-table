@@ -174,6 +174,8 @@ export interface TableStorage {
   saves: { read(scope: string): string | null; write(scope: string, text: string): void };
   /** The adventures the player has written with the DM, as their Markdown texts. */
   aiAdventures: { read(): string[]; write(texts: string[]): void };
+  /** Send what the storage was holding back a moment for its server (the running game), now: the player is leaving, or paid for the last turn. */
+  saveNow?(): void;
 }
 
 // ---- files ------------------------------------------------------------------

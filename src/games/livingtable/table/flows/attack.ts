@@ -60,6 +60,7 @@ export function installAttack(tc: TableCtx): void {
     // The story hears about items that came or went, and plays out what it did (cards, the dialogue box, the journal) once the table is free.
     if (!tc.busy && tc.st().adventureId) tc.flushAdventure();
     if (tc.busy) return;
+    tc.keepPlace(now);
     // The world is locked while a screen is over the board (a story, the game menu, a start or hero screen): a walk already under way
     // waits, and its arrival (the dice tray, a DM turn) does not fire beneath it. This sits after the flush above, which can open a story.
     if (tc.overlayOpen()) return;

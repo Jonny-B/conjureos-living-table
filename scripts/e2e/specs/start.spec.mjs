@@ -178,7 +178,7 @@ export const specs = [
       await menuUp(g);
       assert.equal(await g.page.locator("[data-lto-adventure]").count(), 0, "not the adventure list");
       assert.equal(await act(g, "continue").isEnabled(), true, "Continue is on");
-      assert.match(await act(g, "continue").innerText(), /newest save/i, "and says where it goes");
+      assert.match(await act(g, "continue").innerText(), /where you left off/i, "and says where it goes");
       await act(g, "continue").click();
       await menu(g).waitFor({ state: "detached", timeout: T });
       assert.equal(await g.page.locator("[data-lto-adventure]").count(), 0);

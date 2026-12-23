@@ -4,11 +4,12 @@
 import { longRest } from "../../characters/health";
 import { saveLabel } from "../../session/savePoints";
 import { endTurn, isPlayersTurn } from "../../menu/combatRound";
-import { DM_RECENT_KEEP, heroDown, newPlay } from "../state";
+import { DM_RECENT_KEEP, awakeHostiles, heroDown, newPlay } from "../state";
 import { fromSnapshot } from "../snapshot";
 import { benchAdventures } from "../adventureCatalog";
-import { restRefusal } from "../fightRules";
+import { restRefusal, stealthy } from "../fightRules";
 import { advApply, adventureOf } from "../adventureRun";
+import { ASK_CUT_OFF } from "./keepPlace";
 import type { TableCtx } from "../tableCtx";
 
 export function installTurns(tc: TableCtx): void {
@@ -47,12 +48,13 @@ export function installTurns(tc: TableCtx): void {
       tc.flushAdventure();
     }
     tc.addSavePoint(p, "rest", "");
-    tc.hud.notice("Rested. Game saved.", "good");
+    // Where the save went (or did not) is the line under the window's to say.
+    tc.hud.notice("Rested.", "good");
     tc.flushLog();
     tc.refreshAll();
   }
 
-  /** Put a save back: the scene, the sheet and the DM's memory as they were. "last" is the newest of any kind. */
+  /** Put a save back: the scene, the sheet and the DM's memory as they were. "last" is the newest one that is not the running game itself. */
   function loadSave(id: string): void {
     // No "close the menu first": the Saves tab lives in the game menu, which is open while a save is being loaded from it.
     // A load closes every view and screen itself (closeScreens, newScene).
@@ -70,12 +72,23 @@ export function installTurns(tc: TableCtx): void {
     tc.session.play = restored;
     tc.newScene(false);
     tc.hud.closeDrawer();
-    restored.log.push({ text: `Loaded: ${words}`, tone: "plain" });
+    // A save from before a game had an id of its own is a game from here on.
+    restored.gameId ??= save.id;
+    // Going on where they left off is not an event of the story: it would be a line in the Log for every visit.
+    if (save.kind !== "current") restored.log.push({ text: `Loaded: ${words}`, tone: "plain" });
     tc.said = restored.log.length;
+    tc.placeLoaded(restored, save);
     tc.hud.notice(`Loaded: ${words}`, "plain");
     tc.refreshAll();
+    // An answer that had come and was not played out: it was paid for, so it plays now.
+    const answer = tc.answerIn(restored, save.data);
+    if (answer) void tc.playKeptAnswer(restored, answer);
+    // Closed while the DM was thinking: say so. The question is still among the moves.
+    else if (restored.log[restored.log.length - 1]?.text === ASK_CUT_OFF) tc.refuse(ASK_CUT_OFF);
     // A save made in the middle of a fight puts the fight back: whoever's turn it was plays on from there.
-    if (restored.round) void tc.runHostiles();
+    else if (restored.round) void tc.runHostiles();
+    // One made as the hero arrived among something awake and hostile: its fight had not begun yet.
+    else if (adventureOf(restored) && !heroDown(restored) && !stealthy(restored) && awakeHostiles(restored).length > 0) void tc.arrivalFight();
   }
 
   /** Start the scene again from the hero as it began (gear and pack kept). */
@@ -103,7 +116,7 @@ export function installTurns(tc: TableCtx): void {
     else if (o.act === "potion") void tc.drinkPotion();
     else if (o.act === "rest") void restFlow();
     else if (o.act === "end") void endTurnFlow();
-    else void tc.runDm({ kind: "freehand", text: o.say });
+    else void tc.runDm({ kind: "freehand", text: o.say, ...(o.npc ? { npc: o.npc } : {}) });
   }
 
   // What the other modules call or read.

@@ -1,0 +1,173 @@
+// The game keeps the player's place (bug hunt D8 L6). Nothing here saves on purpose: a walk, a move the DM is asked for, a window closed at a bad
+// moment, and Continue is where the player was. What ConjureOS says about the player is what it says today: somebody is signed in, and no more.
+//
+//   a turn         where the hero stands, the Log and the suggested moves are back after a reload, from the device and from the account alone
+//   an answer      closed while the DM is thinking, the question is there to be asked again; closed while the answer is still playing out, the
+//                  answer (it was paid for) plays, and nothing is asked a second time
+//   another game   New game over a running one leaves the running one among the saves
+//   two windows    two windows of the game do not lose each other's
+
+const WITH_SERVER = { art: true };
+const T = 15000;
+
+const reply = (over = {}) => JSON.stringify({ narration: "You hear rats behind the wall.", cost: "free", effects: [], options: [{ label: "Look at the wall", say: "I look at the wall." }, { label: "Call out", say: "I call out." }], ...over });
+const dm = (entry = {}) => [{ match: /./, reply: reply(), ...entry }];
+
+/** What the page knows of the game now: where the hero stands and what the Log and the dock say. */
+const scene = async (g) => ({ hero: await g.driver.heroRect(), options: await g.page.locator("[data-lto-hud] button[data-option]").evaluateAll((all) => all.map((b) => b.getAttribute("aria-label") || b.textContent || "")) });
+const logText = async (g) => {
+  await g.driver.openMenu("log");
+  const t = await g.driver.menuText();
+  await g.driver.closeMenu();
+  return t;
+};
+/** The account has the running game as it is on the device now. */
+const waitSaved = (g) => g.page.waitForFunction(() => /^Saved to your account\.$/.test(document.querySelector(".lt-app-save")?.textContent?.trim() ?? ""), null, { timeout: T });
+
+/** A die waits for the player's tap. */
+const tapToRoll = (g) => g.page.waitForFunction(() => /Tap to roll/i.test(document.querySelector("[data-lto-hud]")?.innerText ?? ""), null, { timeout: T });
+
+async function playing(newGame, opts = {}) {
+  const g = await newGame({ server: WITH_SERVER, script: dm(), ...opts });
+  await g.driver.ready();
+  await g.driver.quickStart();
+  await g.driver.dismissDialogue();
+  await g.driver.settle();
+  return g;
+}
+async function walk(g) {
+  const from = JSON.stringify(await g.driver.heroRect());
+  for (const [x, y] of [[240, 136], [200, 136], [240, 180], [200, 100]]) {
+    await g.driver.clickBoard(x, y);
+    await g.page.waitForTimeout(300);
+    await g.driver.settle();
+    if (JSON.stringify(await g.driver.heroRect()) !== from) return;
+  }
+  throw new Error("the hero did not walk");
+}
+
+export const specs = [
+  {
+    name: "a walk and a DM turn are kept without anybody saving: Continue is where the player was, on this device and from the account alone",
+    async run({ newGame, assert }) {
+      const g = await playing(newGame);
+      const d = g.driver;
+      await walk(g);
+      await d.ask("I listen at the wall.");
+      await d.dismissDialogue();
+      await d.settle();
+      const before = await scene(g);
+      assert.match(before.options.join(" | "), /Look at the wall.*Call out/, "the DM's moves are up");
+      await waitSaved(g);
+      for (const from of ["the device", "the account"]) {
+        if (from === "the account") await g.page.evaluate(() => localStorage.clear());
+        await g.page.reload({ waitUntil: "load" });
+        await d.ready();
+        const hint = await g.page.locator('[data-ltm-act="continue"]').innerText();
+        assert.match(hint, /Where you left off/, `${from}: ${hint}`);
+        await d.continueGame();
+        await d.settle();
+        assert.deepEqual(await scene(g), before, `${from}: the hero and the moves are as they were`);
+        assert.match(await logText(g), /You hear rats behind the wall/, `${from}: the Log has the turn that was paid for`);
+      }
+      assert.equal(g.platform.calls.length, 1, "going back never asks the model");
+      assert.deepEqual(g.problems(), []);
+    },
+  },
+
+  {
+    name: "the window is closed while the DM is thinking: the question is there to ask again, and the line says nothing changed",
+    async run({ newGame, assert }) {
+      const g = await playing(newGame, { script: dm({ hold: true }) });
+      const d = g.driver;
+      await walk(g);
+      await d.settle();
+      const at = await d.heroRect();
+      await d.ask("I listen at the wall.");
+      await g.platform.waitForCalls(1);
+      await g.page.reload({ waitUntil: "load" });
+      g.platform.script(dm());
+      await d.ready();
+      await d.continueGame();
+      await d.settle();
+      assert.deepEqual(await d.heroRect(), at, "the hero stands where they were");
+      assert.match((await d.dialogue())?.text ?? "", /closed before the DM answered/i);
+      await d.dismissDialogue();
+      const again = g.page.locator('[data-lto-hud] button[data-option][aria-label*="Ask that again"]');
+      assert.equal(await again.count(), 1, (await scene(g)).options.join(" | "));
+      assert.equal(g.platform.calls.length, 1, "nothing is asked until the player asks");
+      await again.click();
+      await g.platform.waitForCalls(2);
+      const asked = g.platform.calls[1].messages.map((m) => m.content).join("\n");
+      assert.match(asked, /I listen at the wall\./);
+    },
+  },
+
+  {
+    name: "the window is closed while the answer is still playing out: the answer was paid for, so it plays when the player is back, and is not asked for again",
+    async run({ newGame, assert }) {
+      const check = { skill: "Perception", dc: 5, why: "the wall is thick", success: { narration: "Three rats, by the sound.", effects: [] }, failure: { narration: "Only the wind, you think.", effects: [] } };
+      const g = await playing(newGame, { script: dm({ reply: reply({ narration: "You put an ear to the stone.", options: undefined, check }) }) });
+      const d = g.driver;
+      await d.setSetting("rollMyself", "true");
+      await d.ask("I listen at the wall.");
+      // The die waits for a tap: the turn is half done.
+      await tapToRoll(g);
+      await g.page.reload({ waitUntil: "load" });
+      await d.ready();
+      await d.continueGame();
+      await tapToRoll(g);
+      assert.equal(g.platform.calls.length, 1, "the answer in the save is played: the DM is not asked again");
+      assert.match(await d.text(), /You put an ear to the stone/);
+    },
+  },
+
+  {
+    name: "a game left running by New game, from the main menu of a new visit too, is still among the saves",
+    async run({ newGame, assert }) {
+      const g = await playing(newGame);
+      const d = g.driver;
+      await walk(g);
+      await waitSaved(g);
+      const at = await d.heroRect();
+      await g.page.reload({ waitUntil: "load" });
+      await d.ready();
+      await d.quickStart();
+      await d.dismissDialogue();
+      await d.settle();
+      const rows = await d.saves();
+      const mine = rows.find((r) => /Where you were before/.test(r.label));
+      assert.ok(mine, rows.map((r) => r.label).join(" | "));
+      await d.openMenu("saves");
+      await g.page.locator(`[data-save-row="${mine.id}"] button`).first().click();
+      await d.settle();
+      assert.deepEqual(await d.heroRect(), at);
+    },
+  },
+
+  {
+    name: "two windows of the game on one browser: each plays on, and neither's game is lost",
+    async run({ newGame, assert }) {
+      const g = await playing(newGame, { server: false });
+      const d = g.driver;
+      await walk(g);
+      // The second window's writes, as it would make them: another running game in the same place.
+      await g.page.evaluate(() => {
+        const key = "livingtable:table:v1:saves:saves";
+        const env = JSON.parse(localStorage.getItem(key));
+        const saves = JSON.parse(env.text);
+        const cur = saves.find((s) => s.kind === "current");
+        cur.id = "current-other";
+        cur.data.gameId = "g-other";
+        cur.data.hero.name = "Other";
+        cur.savedAt = new Date(Date.now() + 5).toISOString();
+        env.text = JSON.stringify(saves);
+        localStorage.setItem(key, JSON.stringify(env));
+      });
+      await walk(g);
+      await g.page.waitForTimeout(400);
+      const names = await g.page.evaluate(() => JSON.parse(JSON.parse(localStorage.getItem("livingtable:table:v1:saves:saves")).text).map((s) => `${s.kind}:${s.data.hero.name}`));
+      assert.ok(names.includes("current:Mira") && names.includes("manual:Other"), names.join(", "));
+    },
+  },
+];
