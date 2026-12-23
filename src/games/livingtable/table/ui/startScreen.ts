@@ -27,6 +27,7 @@ export function installStartScreen(oc: OverlayCtx): void {
     const ta = el("textarea", "lto-ta");
     ta.rows = 4;
     ta.maxLength = PREMISE_MAX;
+    ta.value = sopts.premise ?? "";
     ta.placeholder = "A haunted lighthouse and a missing keeper...";
     ta.dataset.scrKey = "premise";
     ta.dataset.ltoPremise = "";

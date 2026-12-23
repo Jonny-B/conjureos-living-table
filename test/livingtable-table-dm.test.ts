@@ -385,7 +385,7 @@ test("the writer may spend two repair rounds and no more", async () => {
 test("provider errors become codes dmCore's failFor reads, and raw provider text never reaches the player", async () => {
   const cases: [string, string, string][] = [
     ["app does not have ai.complete permission", "not_granted", "The DM needs your permission to use AI."],
-    ["You did not allow The Living Table to use AI for text.", "not_granted", "ConjureOS says: You did not allow The Living Table to use AI for text."],
+    ["You did not allow The Living Table to use AI for text.", "not_granted", "ConjureOS says: You did not allow The Living Table to use AI for text. It asks again when you close the game and open it again."],
     ["ai.complete rate limit (burst): too many AI calls from this app", "rate_limited", "The DM needs a moment. Try again shortly."],
     ["You're out of credits. Top up in Settings, or add your own Anthropic key.", "out_of_credits", "ConjureOS says: You're out of credits. Top up in Settings, or add your own Anthropic key."],
     ["Daily free-tier limit reached. Add your own Anthropic key in Settings, or wait for the daily reset.", "out_of_credits", "ConjureOS says: Daily free-tier limit reached. Add your own Anthropic key in Settings, or wait for the daily reset."],

@@ -145,6 +145,8 @@ export interface StartScreenOptions {
   sandboxes: readonly StartRoom[];
   /** A neutral plain-words note shown above the premise box ("a long AI job and takes a few minutes"). It states no price, number or credits. */
   aiNote: string;
+  /** What is in the premise box to begin with: the idea of an adventure the AI could not get right yet. */
+  premise?: string;
   /** An adventure card, or a test room card, was picked (its id). */
   onPick: (id: string) => void;
   /** The premise was written and confirmed. The screen then shows "writing" until setWriting is called. */

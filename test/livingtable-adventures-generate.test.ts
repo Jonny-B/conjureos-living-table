@@ -118,6 +118,28 @@ test("it fails after the repairs run out and reports the errors and the last fil
   assert.ok(r.markdown && /dragonling/.test(r.markdown));
 });
 
+test("a draft that failed the check is mended, not written again from nothing: it was paid for (bug hunt D8)", async () => {
+  const broken = TEMPLATE.replace("- creature: goblin", "- creature: dragonling");
+  const f = fake([TEMPLATE]);
+  const r = await writeAdventure(f.complete, req, ctx, { draft: broken });
+  assert.equal(r.ok, true);
+  assert.equal(f.inputs.length, 1);
+  // One message, because it is a new job for the caller's repair count, with everything the writer needs in it.
+  const sent = f.inputs[0];
+  assert.equal(typeof sent, "string");
+  assert.ok(String(sent).includes(broken.trim()), "the draft goes back");
+  assert.match(String(sent), /dragonling[\s\S]*Problems:[\s\S]*dragonling/);
+  assert.match(String(sent), /WHOLE corrected file/);
+
+  const again = await writeAdventure(fake([new Error("it could not answer.")]).complete, req, ctx, { draft: broken });
+  assert.ok(!again.ok && again.markdown === broken, "and is still there when that does not work either");
+
+  const fine = fake([]);
+  const ok = await writeAdventure(fine.complete, req, ctx, { draft: TEMPLATE });
+  assert.equal(ok.ok, true);
+  assert.equal(fine.inputs.length, 0, "a draft that passes needs no call");
+});
+
 test("maxRepairs is honoured, including zero", async () => {
   const broken = TEMPLATE.replace("- creature: goblin", "- creature: dragonling");
   const none = fake([broken]);

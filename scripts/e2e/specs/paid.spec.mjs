@@ -37,6 +37,40 @@ export const specs = [
   },
 
   {
+    name: "an adventure the AI could not get right is kept while the game is open, and writing it again mends it",
+    async run({ newGame, assert }) {
+      // Every creature is wrong, so there are more problems than the card lists: what is kept is still said.
+      const broken = WRITTEN.replace(/^- creature: .*$/gm, "- creature: dragonling");
+      const g = await newGame({ server: WITH_SERVER, script: [{ match: (c) => isWriter(c) && !/dragonling/.test(c.messages[0].content), reply: broken }, { match: (c) => c.messages.length > 1, reply: broken }, { match: isWriter, reply: WRITTEN }] });
+      const d = g.driver;
+      const page = g.page;
+      await d.ready();
+      await d.toAdventureList();
+      const write = async () => {
+        await page.locator("[data-lto-write]").click();
+        await page.waitForTimeout(500);
+        await page.locator("[data-lto-yes]").click();
+      };
+      await page.locator("[data-lto-ai]").click();
+      await page.locator("[data-lto-ai] textarea").fill("Rats under the inn.");
+      await write();
+      await page.locator("[data-lto-write-problems]").waitFor({ timeout: T });
+      assert.equal(g.platform.calls.length, 3, "one write and two repairs");
+      assert.match(await page.locator("[data-lto-write-problems]").evaluate((n) => [...n.querySelectorAll("[data-text]")].map((x) => x.dataset.text).join(" ") + n.textContent), /What it wrote is kept while the game is open/);
+      await g.screenshot("writer-problems");
+      // Off to the main menu and back: the idea is still in the box.
+      await page.locator("[data-lto-menu]").first().click();
+      await page.locator('[data-ltm-act="new"]').click();
+      await page.locator("[data-lto-ai]").click();
+      assert.equal(await page.locator("[data-lto-ai] textarea").inputValue(), "Rats under the inn.");
+      await write();
+      await page.locator('[data-lto-adventure][data-author="ai"][data-playable="true"]').waitFor({ timeout: T });
+      assert.equal(g.platform.calls.length, 4, "one more call, for the mending");
+      assert.match(g.platform.calls[3].messages[0].content, /dragonling/);
+    },
+  },
+
+  {
     name: "a double click on a suggested move asks the AI once",
     async run({ newGame, assert }) {
       const g = await newGame({ server: WITH_SERVER, script: [{ match: /./, reply: JSON.stringify(dmReply()) }] });

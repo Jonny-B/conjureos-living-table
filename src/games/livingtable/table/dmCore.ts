@@ -1615,8 +1615,11 @@ function platformWords(e: unknown): string | null {
 /** Why an ask of the AI came to nothing, in words for the player; `who` is who was asked ("The DM", "The writer"). Raw provider text is never shown. */
 export function askFailureWords(e: unknown, who = "The DM"): string {
   switch (isRec(e) && typeof e.code === "string" ? e.code : "") {
-    case "not_granted":
-      return platformWords(e) ?? `${who} needs your permission to use AI.`;
+    case "not_granted": {
+      // A no holds until the app is opened again; then ConjureOS asks again.
+      const said = platformWords(e);
+      return said ? `${said} It asks again when you close the game and open it again.` : `${who} needs your permission to use AI.`;
+    }
     case "out_of_credits":
       return platformWords(e) ?? `${who} cannot answer: your AI use in ConjureOS has run out.`;
     case "app_budget":

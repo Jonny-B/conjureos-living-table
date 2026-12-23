@@ -5,7 +5,7 @@ import { getArchetype } from "../../characters/templates";
 import { type CharacterSheet } from "../../characters/creation";
 import { BESTIARY } from "../../rules/bestiary";
 import { type StartHeroHook } from "../ui/overlay";
-import { roomsShown } from "../ui/screenHelpers";
+import { PROBLEMS_SHOWN, roomsShown } from "../ui/screenHelpers";
 import { heroPreview } from "../ui/heroPreview";
 import { openCreation } from "../ui/sheet";
 import { writeAdventure as writeAiAdventure, type AdventureWriterContext, type CompleteInput } from "../../adventures/generate";
@@ -21,6 +21,7 @@ import {
   creatorStartFor,
   kitWords,
   offeredAdventures,
+  readAiAdventureTexts,
   registerAiAdventure,
   withOwnId,
   startCardsFor,
@@ -29,6 +30,8 @@ import {
 import { adventureOf, currentLocation, newAdventurePlay, syncItems } from "../adventureRun";
 import { AI_WRITER_NOTE } from "./tableKit";
 import type { TableCtx } from "../tableCtx";
+
+const DRAFT_KEPT = "What it wrote is kept while the game is open: write the same idea again and the AI mends it instead of starting over.";
 
 export function installAdventureStart(tc: TableCtx): void {
   // ---- the adventure: the start screen, its heroes, moving between places, the story's cards ----------------------
@@ -54,6 +57,9 @@ export function installAdventureStart(tc: TableCtx): void {
   /** What the writer is doing now, for a start screen opened while it works. */
   let writing: { state: { stage: string; canCancel: boolean }; cancel: () => void } | null = null;
 
+  /** An adventure the AI wrote that did not pass the checks, with the idea it was for. It was paid for: the same idea again is mended from it. */
+  let draft: { premise: string; markdown: string } | null = null;
+
   function showStart(): void {
     tc.closeViews();
     closeScreens();
@@ -65,6 +71,7 @@ export function installAdventureStart(tc: TableCtx): void {
       // The two test rooms are for dev builds and local pages; a published game does not list them (the host decides, env.testRooms).
       sandboxes: roomsShown(tc.host.env) ? ROOM_CHOICES.map((r) => ({ id: `room:${r}`, title: roomLabel(tc.st().template, r), summary: ROOM_SUMMARY[r] })) : [],
       aiNote: AI_WRITER_NOTE,
+      ...(draft ? { premise: draft.premise } : {}),
       onPick: (id) => pickStart(id),
       onWrite: (premise) => void writeNewAdventure(premise),
       // Where the host has a main menu, the list has a way back to it.
@@ -89,7 +96,8 @@ export function installAdventureStart(tc: TableCtx): void {
    * The AI writer. Called only by the start screen's "Yes, write it" (the confirm is the screen's own), once per press. It asks the model through
    * the sample capability (the complex tier: a whole adventure is long; no cache, a repeat must be fresh), with the engine's
    * writeAdventure checking every answer and sending the problems back for a repair. Cancel (or leaving the tab) stops the call in flight. A
-   * finished adventure joins the start screen as "AI written" and is kept in this browser; a failure says why, in plain words, and keeps nothing.
+   * finished adventure joins the start screen as "AI written" and is kept in this browser; a failure says why, in plain words, and what it had
+   * written is kept while the window is open, for another try at the same idea.
    */
   async function writeNewAdventure(premise: string): Promise<void> {
     const screen = tc.startScr;
@@ -136,21 +144,25 @@ export function installAdventureStart(tc: TableCtx): void {
     try {
       result = await writeAiAdventure(complete, { premise, length: "short" }, writerContext(), {
         onProgress: say,
+        ...(draft?.premise === premise ? { draft: draft.markdown } : {}),
       });
     } catch (e) {
       result = { ok: false, errors: [`The writer could not finish: ${writerFailureWords(e)}`] };
     }
     if (tc.writerCtl === ctl) tc.writerCtl = null;
     if (!tc.alive) return;
+    if (result.ok) draft = null;
+    else if (result.markdown?.trim()) draft = { premise, markdown: result.markdown };
+    const mendable = draft?.premise === premise;
     const now = tc.startScr;
     if (ctl.signal.aborted) {
       now?.setWriting(null);
-      now?.setNote("Stopped. Nothing was kept.");
+      now?.setNote(mendable ? `Stopped. ${DRAFT_KEPT}` : "Stopped. Nothing was kept.");
       return;
     }
     if (!result.ok) {
       now?.setWriting(null);
-      now?.setProblems([...result.errors, "Nothing was kept. You can try again, or change the idea."]);
+      now?.setProblems([...result.errors.slice(0, PROBLEMS_SHOWN - 1), mendable ? DRAFT_KEPT : "Nothing was kept. You can try again, or change the idea."]);
       return;
     }
     const entry = registerAiAdventure(withOwnId(result.markdown));
@@ -162,7 +174,7 @@ export function installAdventureStart(tc: TableCtx): void {
     // The new card is on the list (the AI written pill) and stays there on later visits; the start screen is built again to show it.
     if (now) {
       showStart();
-      tc.startScr?.setNote(`"${entry.title}" is ready, written by the AI. It is on the list and kept on this device.`);
+      tc.startScr?.setNote(`"${entry.title}" is ready, written by the AI. ${readAiAdventureTexts().includes(entry.source) ? "It is on the list and kept for your next visit." : "It is on the list for this visit only: this device could not keep it."}`);
     }
   }
 
@@ -173,7 +185,7 @@ export function installAdventureStart(tc: TableCtx): void {
   }
 
   /** A sample failure in plain words (raw provider text is never shown). */
-  const writerFailureWords = (e: unknown): string => (isRec(e) && e.code === "cancelled" ? "The writer was stopped." : askFailureWords(e, "The writer"));
+  const writerFailureWords = (e: unknown): string => (isRec(e) && e.code === "cancelled" ? "it was stopped." : askFailureWords(e, "it"));
 
   /** After an adventure is picked: a quick start for each class that can be played (the adventure's own hook and kit for it), or the creator. */
   function showHero(entry: BenchAdventure): void {
