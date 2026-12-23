@@ -256,6 +256,11 @@ export function withOwnId(markdown: string): string {
   return head.replace(/^- /m, `${line}\n- `) + rest;
 }
 
+/** The adventures a player is offered. The template is the example authors copy: it is listed only with the test rooms, and a game saved in it still opens. */
+export function offeredAdventures(authoring: boolean): BenchAdventure[] {
+  return benchAdventures().filter((e) => authoring || e.file !== TEMPLATE_FILE);
+}
+
 /** The start screen's cards for the list. */
 export function startCardsFor(list: readonly BenchAdventure[]): StartAdventure[] {
   return list.map((e) => ({

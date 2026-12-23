@@ -20,6 +20,7 @@ import {
   benchAdventures,
   creatorStartFor,
   kitWords,
+  offeredAdventures,
   registerAiAdventure,
   withOwnId,
   startCardsFor,
@@ -60,7 +61,7 @@ export function installAdventureStart(tc: TableCtx): void {
     if (!tc.session.atStart) tc.session.paused = true;
     tc.session.atStart = true;
     tc.startScr = tc.overlay.startScreen({
-      adventures: startCardsFor(benchAdventures()),
+      adventures: startCardsFor(offeredAdventures(roomsShown(tc.host.env))),
       // The two test rooms are for dev builds and local pages; a published game does not list them (the host decides, env.testRooms).
       sandboxes: roomsShown(tc.host.env) ? ROOM_CHOICES.map((r) => ({ id: `room:${r}`, title: roomLabel(tc.st().template, r), summary: ROOM_SUMMARY[r] })) : [],
       aiNote: AI_WRITER_NOTE,

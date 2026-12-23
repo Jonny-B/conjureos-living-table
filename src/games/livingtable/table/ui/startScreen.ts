@@ -103,7 +103,7 @@ export function installStartScreen(oc: OverlayCtx): void {
       const badge = cardBadge(c.author);
       const name = [c.title, badge].filter(Boolean).join(", ");
       if (playable) {
-        node.setAttribute("aria-label", `${name}. ${c.summary}`);
+        node.setAttribute("aria-label", `${name}. ${excerpt(c.summary)}`);
         node.addEventListener("click", () => {
           if (!busy()) sopts.onPick(c.id);
         });

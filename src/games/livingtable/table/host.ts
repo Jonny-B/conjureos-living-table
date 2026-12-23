@@ -255,7 +255,7 @@ export interface TableEnv {
   address(): string;
   /** Whether #sandbox in the address starts a sandbox room. Bench: true. Game: false. */
   sandboxRooms: boolean;
-  /** Whether the start screen lists the two test rooms. Absent means yes (the bench host and the memory host leave it out). Game: dev builds and local pages only. */
+  /** Whether the start screen lists the two test rooms and the template adventure, and the Saves tab the debug export. Absent means yes (the bench host and the memory host leave it out). Game: dev builds and local pages only. */
   testRooms?: boolean;
   /** Whether the window opens on the main menu (and the adventure list has a way back to it). Absent: it opens on the adventure list, as the bench does. Game: true. */
   mainMenu?: boolean;

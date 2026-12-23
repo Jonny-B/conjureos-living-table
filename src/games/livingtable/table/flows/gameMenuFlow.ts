@@ -17,6 +17,7 @@ import { hostileNear, itemCardFor } from "../gearLoot";
 import { ARCHETYPE_LABEL } from "../state";
 import type { TableCtx } from "../tableCtx";
 import { firstUsableTab, openGameMenu, type GameMenuData, type GameMenuView, type MenuTab } from "../ui/gameMenu";
+import { roomsShown } from "../ui/screenHelpers";
 
 /** "Marta, level 2 Rogue"; a hero still called by the class name is "Knight, level 1". */
 export function heroLineOf(name: string, level: number, label: string): string {
@@ -54,6 +55,7 @@ export function installGameMenu(tc: TableCtx): void {
       // The running game is not a save to go back to while it is the one being played.
       saves: tc.session.saves.list().filter((sv) => tc.session.atStart || sv.id !== tc.session.kept?.id).map((sv) => ({ id: sv.id, label: saveLabel(sv), detail: saveDetail(sv), canLoad: free })),
       settings: { textSpeed: tc.textSpeed, textStyle: tc.textStyle, rollMyself: tc.rollMyself, zoom: s.zoom ?? null, autoEndTurn: s.autoEndTurn !== false },
+      debugExport: roomsShown(tc.host.env),
       ...(tc.exportStatus ? { exportStatus: tc.exportStatus } : {}),
       ...(tc.exportCopyShown ? { exportCopy: true } : {}),
     };
