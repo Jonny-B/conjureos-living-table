@@ -113,4 +113,21 @@ export const specs = [
       await g.page.locator("[data-lto-menu]").waitFor({ state: "detached", timeout: T });
     },
   },
+
+  {
+    name: "with no AI here, an adventure's person can still be talked to: they say what the adventure lists, so it can be finished, and no AI is promised",
+    async run({ newGame, assert }) {
+      const g = await newGame({ server: WITH_SERVER, script: [], extraInit: "delete bridge.ai;" });
+      const tobin = await besideTobin(g, (p) => g.page.mouse.click(p.x, p.y));
+      await g.page.mouse.click(tobin.x, tobin.y, { button: "right" });
+      await g.page.locator("[data-lto-menu]").waitFor({ timeout: T });
+      const names = await rowNames(g.page);
+      assert.doesNotMatch(names.talk, /AI|\[mark\]/);
+      assert.equal(await g.page.locator('[data-lto-menu-item="parley"]').isDisabled(), true, "what only the DM can answer stays off");
+      await g.page.waitForTimeout(400);
+      await g.page.locator('[data-lto-menu-item="talk"]').click();
+      await g.driver.waitDialogue((x) => /Tobin Hale/.test(x.text));
+      assert.equal(g.platform.calls.length, 0);
+    },
+  },
 ];

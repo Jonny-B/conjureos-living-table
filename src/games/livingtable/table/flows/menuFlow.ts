@@ -67,6 +67,12 @@ export function installMenuFlow(tc: TableCtx): void {
     return tc.sampleState === "pending" ? "The DM is still waking. Try again in a moment." : (tc.dmStatus ?? tc.NO_DM);
   }
 
+  /** A talk that needs no DM: with none here, a person of the adventure says what it lists for them (adventureWorld.ts talkTo), so it can still be finished. */
+  function toldByAdventure(p: PlayState, at: XY, a: MenuAction): boolean {
+    const adv = adventureOf(p);
+    return a.id === "talk" && tc.sampleState === "none" && !tc.peekSample() && !!adv && !!npcOf(adv, creatureAt(p, at)?.adv?.npc);
+  }
+
   /** What is on a square, in the catalog's terms. `pile` is a heap of dropped things (the catalog has no kind for one), `wall` a square nothing can be done to but look at. */
   function contextTargetFor(p: PlayState, at: XY): { target: ContextTarget; pile?: boolean; wall?: boolean } {
     const kit = SCENE_KIT[p.template];
@@ -160,7 +166,7 @@ export function installMenuFlow(tc: TableCtx): void {
         a = walkAdjust(a, tc.approachCost(at), p.round !== null);
       }
       // The DM answers these, and cannot just now.
-      if (a.resolver === "dm" && noDm) a = withReason(a, noDm);
+      if (a.resolver === "dm" && noDm && !toldByAdventure(p, at, a)) a = withReason(a, noDm);
       // Spells are picked from the Cast menu, which a right click does not open yet.
       if (a.id === "cast") a = withReason(a, "You cannot cast from here yet.");
       // The loot window closes when a fight starts, so looting in one would do nothing.
@@ -245,7 +251,7 @@ export function installMenuFlow(tc: TableCtx): void {
 
   /** Whether picking a line sends something to the AI. A feature of the adventure's place is described and searched in the adventure's own words. */
   function asksAi(p: PlayState, at: XY, a: MenuAction): boolean {
-    if (a.resolver !== "dm") return false;
+    if (a.resolver !== "dm" || toldByAdventure(p, at, a)) return false;
     return !((a.id === "look" || a.id === "search") && p.adventureId && featureAtSquare(p, at));
   }
 
