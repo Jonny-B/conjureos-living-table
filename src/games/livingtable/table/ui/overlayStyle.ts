@@ -209,6 +209,11 @@ const CSS = `
 .lto-cm-mark{display:grid;place-items:center;width:18px;height:18px}
 .lto-cm-mark svg{display:block;width:14px;height:14px;fill:#ffc72a;stroke:#3b1f00;stroke-width:28px;paint-order:stroke fill;stroke-linejoin:round}
 .lto-sb .lto-cm-mark svg{fill:#d99a1c}
+.lto-ai-mark{flex:none;align-self:center;padding:1px 5px;border:1px solid;border-radius:4px;font:700 12px/1.3 ui-sans-serif,system-ui,sans-serif}
+.lto-ai-mark canvas{display:block}
+.lto-px .lto-ai-mark{border:2px solid #4d5da6;border-radius:0;padding:2px 4px}
+.lto-sb .lto-ai-mark{color:var(--sb-muted)}
+.lto-cm-row:has(> .lto-ai-mark){grid-template-columns:18px minmax(0,1fr) auto}
 .lto-cm-text{display:flex;flex-direction:column;gap:2px;min-width:0}
 .lto-cm-label canvas,.lto-cm-why canvas,.lto-cm-reason canvas{display:block}
 .lto-cm-row[aria-disabled="true"]{cursor:default}

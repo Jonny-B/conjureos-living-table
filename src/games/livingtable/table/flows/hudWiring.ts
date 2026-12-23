@@ -94,7 +94,8 @@ export function installHudWiring(tc: TableCtx): void {
     if (mine && c) {
       lines.push(`Move: ${c.economy.movementRemaining} ft left`, `Action: ${c.economy.action ? "ready" : "used"}`);
     } else if (!p.round && !heroDown(p)) {
-      lines.push(foesLeft || adv ? "Click a square to walk" : "Open the chest, or Reset scene");
+      // How to walk, and how to do everything else: a click only walks (owner's rule), so the panel says where talking and acting start.
+      lines.push(foesLeft || adv ? (tc.touch() ? "Tap a square to walk" : "Click a square to walk") : "Open the chest, or Reset scene", tc.howToAct());
     } else if (p.round && !mine) {
       lines.push("Space or a click skips");
     } else if (heroDown(p)) {
@@ -135,9 +136,9 @@ export function installHudWiring(tc: TableCtx): void {
     actions.push({ id: "menu", label: "Menu", enabled: tc.creationView === null && !storyUp });
     if (tc.host.env.mainMenu) actions.push({ id: "mainmenu", label: "Main menu", enabled: tc.creationView === null && !storyUp && !tc.busy });
     // The DM's suggested next moves show only while the table is free (they are buttons that act when pressed).
-    const options: HudOption[] = free && !tc.busy && !down ? p.options.map((o, i) => ({ id: `opt:${i}`, label: o.label, key: String(i + 1) })) : [];
+    const options: HudOption[] = free && !tc.busy && !down ? p.options.map((o, i) => ({ id: `opt:${i}`, label: o.label, key: String(i + 1), ai: tc.optionAsksAi(o) })) : [];
     // On a phone the dock is cut to its title, the move left and the hit points; the other lines are for the room beside the board.
-    const short = mine && c ? [`Move ${c.economy.movementRemaining} ft, action ${c.economy.action ? "ready" : "used"}`] : [];
+    const short = mine && c ? [`Move ${c.economy.movementRemaining} ft, action ${c.economy.action ? "ready" : "used"}`] : !p.round && !down ? [tc.howToAct()] : [];
     tc.hud.render({ title, shortTitle, lines, short, condense: true, bars, actions, options });
     // The game menu follows the hero live (hit points, potions, anything the DM hands over, the log, the saves).
     tc.syncGameMenu();

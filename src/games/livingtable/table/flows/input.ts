@@ -91,7 +91,12 @@ export function installInput(tc: TableCtx): void {
     const touch = (e as PointerEvent).pointerType === "touch";
     const plan = tc.planFor(t);
     tc.hover = touch ? null : t;
-    if (plan.kind !== "none") tc.selected = { ...t };
+    if (plan.kind !== "none") {
+      tc.selected = { ...t };
+      // A click never acts, so one on somebody or something says how to.
+      const how = tc.howToActOn(t);
+      if (how) tc.hud.notice(how);
+    }
     tc.runPlan(plan);
   });
 

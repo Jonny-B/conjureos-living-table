@@ -89,8 +89,8 @@ export function rectsMeet(a: MenuRect, b: MenuRect): boolean {
 }
 
 /** The words a screen reader gets for a menu entry: its label, why it is offered, what it costs to get there, and the reason it is unavailable. */
-export function menuEntryName(e: Pick<ContextMenuEntry, "label" | "why" | "note" | "enabled" | "reason">): string {
-  return [e.label, e.why, e.note, !e.enabled && e.reason ? `unavailable: ${e.reason}` : ""].filter(Boolean).join(", ");
+export function menuEntryName(e: Pick<ContextMenuEntry, "label" | "why" | "note" | "enabled" | "reason" | "ai">): string {
+  return [e.label, e.ai ? "answered by AI" : "", e.why, e.note, !e.enabled && e.reason ? `unavailable: ${e.reason}` : ""].filter(Boolean).join(", ");
 }
 
 /**

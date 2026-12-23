@@ -181,18 +181,20 @@ export interface OptionChoice {
   full: string;
   key: string;
   enabled: boolean;
+  /** Pressing it asks the AI. */
+  ai?: boolean;
 }
 
 /**
  * The suggested moves as buttons: blanks dropped, the first four kept, labels clipped, keys filled in from the position (1 to 4)
  * where there is none, and one column unless every label is short enough for two.
  */
-export function optionsLayout(options: readonly { id: string; label: string; key?: string; enabled?: boolean }[]): { columns: 1 | 2; items: OptionChoice[] } {
+export function optionsLayout(options: readonly { id: string; label: string; key?: string; enabled?: boolean; ai?: boolean }[]): { columns: 1 | 2; items: OptionChoice[] } {
   const items: OptionChoice[] = [];
   for (const o of options) {
     const full = o.label.replace(/\s+/g, " ").trim();
     if (!o.id || !full) continue;
-    items.push({ id: o.id, label: clipOptionLabel(full), full, key: o.key || String(items.length + 1), enabled: o.enabled !== false });
+    items.push({ id: o.id, label: clipOptionLabel(full), full, key: o.key || String(items.length + 1), enabled: o.enabled !== false, ...(o.ai ? { ai: true } : {}) });
     if (items.length >= HUD_OPTIONS_MAX) break;
   }
   const columns = items.length >= 2 && items.every((i) => i.label.length <= OPTION_SHORT_MAX) ? 2 : 1;

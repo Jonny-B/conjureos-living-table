@@ -104,19 +104,21 @@ export function installHudPanel(hc: HudCtx): void {
   // ---- the DM's suggested next moves
 
   /** The width, in CSS px, a suggestion button's label has: the column, less the frame, the padding, the key and the gap. */
-  function optionRoom(columns: 1 | 2, key: string): number {
+  function optionRoom(columns: 1 | 2, key: string, ai: boolean): number {
     const rootW = hc.layout() === "stacked" ? hc.colWidth() : hc.root.clientWidth || 300;
     const col = columns === 2 ? (rootW - 6) / 2 : rootW;
     // A touch screen has no keyboard: the key's hint (and its gap) is not drawn, so the words get that room.
     const keyRoom = hc.coarse() ? 0 : textWidth(key, "bold") * 2 + 8;
+    // The AI mark: its letters, its frame and padding (6 px a side), and the gap.
+    const aiRoom = ai ? textWidth("AI") * 2 + 20 : 0;
     // The frame (5 px a side) and the padding (6 px a side on a phone, 10 otherwise).
-    return Math.max(40, col - (hc.condensed() ? 22 : 30) - keyRoom - 2);
+    return Math.max(40, col - (hc.condensed() ? 22 : 30) - keyRoom - aiRoom - 2);
   }
 
   function drawNext(s: HudState): void {
     const choices = [
-      ...(s.options ?? []).map((o) => ({ id: o.id, label: o.label, key: o.key, enabled: true })),
-      ...s.actions.filter((a) => !a.hidden && a.kind === "suggestion").map((a) => ({ id: a.id, label: a.label, key: a.key, enabled: a.enabled })),
+      ...(s.options ?? []).map((o) => ({ id: o.id, label: o.label, key: o.key, enabled: true, ai: o.ai })),
+      ...s.actions.filter((a) => !a.hidden && a.kind === "suggestion").map((a) => ({ id: a.id, label: a.label, key: a.key, enabled: a.enabled, ai: false })),
     ];
     const { columns, items } = optionsLayout(choices);
     hc.nextLabel.replaceChildren();
@@ -132,13 +134,13 @@ export function installHudPanel(hc: HudCtx): void {
       btn.dataset.option = o.id;
       btn.dataset.key = o.key;
       btn.disabled = !o.enabled;
-      btn.setAttribute("aria-label", `${o.full} (${o.key})`);
+      btn.setAttribute("aria-label", `${o.full} (${o.key})${o.ai ? ", answered by AI" : ""}`);
       if (o.full !== o.label) btn.title = o.full;
       const label = el("span", "lto-hud-opt-label");
       if (hc.isPixel()) {
         btn.classList.add("lto-fr", "fs1", "fr-gold");
         // Wrapped and cut to two lines here, since a canvas cannot wrap itself.
-        const lines = wrapClamp(o.label, wrapWidth(optionRoom(columns, o.key), 2, deviceRatio()), 2);
+        const lines = wrapClamp(o.label, wrapWidth(optionRoom(columns, o.key, o.ai === true), 2, deviceRatio()), 2);
         label.append(hc.px(lines.join("\n"), { scale: 2, color: PX.ink, outline: PX.dark }));
         if (!hc.coarse()) btn.append(hc.px(o.key, { scale: 2, weight: "bold", color: PX.gold, outline: PX.dark }));
         btn.append(label);
@@ -146,6 +148,13 @@ export function installHudPanel(hc: HudCtx): void {
         label.textContent = o.label;
         if (!hc.coarse()) btn.append(el("span", "lto-hud-key", o.key));
         btn.append(label);
+      }
+      if (o.ai) {
+        const chip = el("span", "lto-ai-mark");
+        chip.setAttribute("aria-hidden", "true");
+        if (hc.isPixel()) chip.append(hc.px("AI", { scale: 2, color: PX.muted, outline: PX.dark }));
+        else chip.textContent = "AI";
+        btn.append(chip);
       }
       btn.onclick = () => hc.onAction(o.id);
       hc.nextList.append(btn);

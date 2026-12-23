@@ -971,6 +971,7 @@ test("menuEntries drops blank ones and tidies labels; menuEntryName says why it 
   assert.equal(menuEntryName(list[1]!), "Pickpocket, Rogue: Sleight of Hand +7, unavailable: It is watching you.");
   // A reason on an enabled entry is not "unavailable".
   assert.equal(menuEntryName({ label: "Kick it", enabled: true, reason: "Hurts" }), "Kick it");
+  assert.equal(menuEntryName({ label: "Talk", enabled: true, ai: true }), "Talk, answered by AI", "a line that asks the AI says so before it is picked");
 });
 
 test("the menu and loot timings are the ones the contract states", () => {

@@ -91,6 +91,8 @@ export interface ContextMenuEntry {
   onSubmit?: (text: string) => void;
   /** A small gold line for what picking it costs before it happens ("Walks 15 ft first"). */
   note?: string;
+  /** Picking it asks the AI: the line carries a small AI mark. Never a price (DECISIONS.md, "The game never states a credit price"). */
+  ai?: boolean;
 }
 /** One thing in a loot window. `tip` is the hover help on its name. */
 export interface LootWindowItem {

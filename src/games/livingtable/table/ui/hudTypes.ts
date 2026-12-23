@@ -58,6 +58,8 @@ export interface HudOption {
   id: string;
   label: string;
   key?: string;
+  /** Pressing it asks the AI: the button carries a small AI mark. */
+  ai?: boolean;
 }
 export type LogTone = "good" | "bad" | "plain" | "dm";
 /** One line of the log drawer: a roll, a find, a line of narration. */

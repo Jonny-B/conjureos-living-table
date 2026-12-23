@@ -120,6 +120,7 @@ export function installTurns(tc: TableCtx): void {
   }
 
   // What the other modules call or read.
+  tc.optionAsksAi = (o) => !["attack", "use", "potion", "rest", "end"].includes(o.act ?? "");
   tc.endTurnFlow = endTurnFlow;
   tc.restFlow = restFlow;
   tc.loadSave = loadSave;

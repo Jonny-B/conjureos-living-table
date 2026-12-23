@@ -226,6 +226,12 @@ export interface TableCtx {
   askStateFor: (p: PlayState) => AskState;
   packSections: (p: PlayState) => PackSection[];
   examineAt: (at: XY) => void;
+  /** True where the player's pointer is a finger; how to talk and act in the side panel's words; and the same for what stands on a square. */
+  touch: () => boolean;
+  howToAct: () => string;
+  howToActOn: (at: XY) => string | null;
+  /** Whether one of the DM's suggested moves goes back to the AI (the rest are the game's own buttons). */
+  optionAsksAi: (o: DmOption) => boolean;
   runDm: (first: DmAsk) => Promise<void>;
   playKeptAnswer: (p: PlayState, kept: { ask: DmAsk; reply: DmReply; raw: string }) => Promise<void>;
   // ---- src/games/livingtable/table/flows/dmReply.ts

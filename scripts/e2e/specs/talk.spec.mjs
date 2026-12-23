@@ -1,7 +1,7 @@
 // How a player finds out how to talk and act, and what a finger lifting after a long press may do (bug hunt D8 L15 and L16).
 //
 // The touches here are real ones (the browser's own touch input), because what matters is the click the browser makes up when the finger lifts.
-import { dmReply } from "../lib/fixtures.mjs";
+import { dmReply, dmScript } from "../lib/fixtures.mjs";
 
 const T = 15000;
 const WITH_SERVER = { art: true };
@@ -22,11 +22,70 @@ async function heroSpot(d) {
   return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
 }
 
+/** Through the bedroom doorway into the workshop of The Rat Cellar's first place, where Tobin Hale stands at (14,6) (a 20 by 15 board). */
+async function besideTobin(g, press) {
+  const at = async (x, y) => {
+    const b = await g.page.locator("canvas.ltt-canvas").boundingBox();
+    return { x: b.x + ((x + 0.5) * b.width) / 20, y: b.y + ((y + 0.5) * b.height) / 15 };
+  };
+  await g.driver.ready();
+  await g.driver.quickStart();
+  await g.driver.dismissDialogue();
+  await g.driver.settle();
+  for (const [x, y] of [[7, 7], [10, 7]]) {
+    await press(await at(x, y));
+    await g.driver.settle(700, 20000);
+  }
+  return at(14, 6);
+}
+
+const notices = (page) => page.locator("[data-hud-notice]").evaluateAll((n) => n.map((x) => x.dataset.text));
+const rowNames = (page) => page.locator("[data-lto-menu-item]").evaluateAll((r) => Object.fromEntries(r.map((x) => [x.dataset.ltoMenuItem, x.getAttribute("aria-label") + (x.querySelector(".lto-ai-mark") ? " [mark]" : "")])));
+
 export const specs = [
+  {
+    name: "a click on a person walks up and says how to talk, the panel says it all along, and every line that asks the AI is marked before it is picked",
+    async run({ newGame, assert }) {
+      for (const phone of [false, true]) {
+        const g = await newGame({ server: WITH_SERVER, script: dmScript(), ...(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : {}) });
+        const d = g.driver;
+        const press = phone ? (p) => g.page.touchscreen.tap(p.x, p.y) : (p) => g.page.mouse.click(p.x, p.y);
+        const how = phone ? /hold a square to talk or act/i : /right click to talk or act/i;
+        const tobin = await besideTobin(g, press);
+        assert.match(await d.hudText(), how, "the side panel says where talking and acting start");
+        await press(tobin);
+        await g.page.waitForTimeout(150);
+        assert.ok((await notices(g.page)).includes(`To talk to Tobin Hale, ${phone ? "press and hold" : "right click"} them.`), `the note about the person clicked (${JSON.stringify(await notices(g.page))})`);
+        await g.screenshot(`how-to-talk-${phone ? "390" : "wide"}`);
+        await d.settle(700, 20000);
+        assert.equal(await g.page.locator("[data-lto-menu]").count(), 0, "a click still only walks");
+        assert.equal(g.platform.calls.length, 0);
+        if (phone) await longPress(g.page, tobin);
+        else await g.page.mouse.click(tobin.x, tobin.y, { button: "right" });
+        await g.page.locator("[data-lto-menu]").waitFor({ timeout: T });
+        const names = await rowNames(g.page);
+        for (const id of ["talk", "parley", "look"]) assert.match(names[id] ?? "", /answered by AI.*\[mark\]/, `${id} is marked`);
+        for (const id of ["attack", "shove"]) if (names[id]) assert.doesNotMatch(names[id], /AI|\[mark\]/, `${id} is the game's own`);
+        await g.screenshot(`menu-ai-${phone ? "390" : "wide"}`);
+        await g.page.waitForTimeout(400);
+        if (phone) await g.page.locator('[data-lto-menu-item="talk"]').tap();
+        else await g.page.locator('[data-lto-menu-item="talk"]').click();
+        await g.platform.waitForCalls(1);
+        await d.dismissDialogue();
+        await d.settle();
+        // The moves the answer suggests go back to the AI too, and say so.
+        const opts = await g.page.locator("[data-option]").evaluateAll((b) => b.map((x) => x.getAttribute("aria-label") + (x.querySelector(".lto-ai-mark") ? " [mark]" : "")));
+        assert.ok(opts.length >= 2, "suggested moves are up");
+        for (const o of opts) assert.match(o, /answered by AI \[mark\]$/);
+        assert.equal(await d.scrollsSideways(), false);
+        await g.screenshot(`options-ai-${phone ? "390" : "wide"}`);
+      }
+    },
+  },
   {
     name: "touch: lifting the finger after a long press picks nothing from the menu it opened, and a tap on a line still does",
     async run({ newGame, assert }) {
-      const g = await newGame({ server: WITH_SERVER, script: dmReplyForAll(), viewport: { width: 390, height: 844 }, hasTouch: true });
+      const g = await newGame({ server: WITH_SERVER, script: dmScript(), viewport: { width: 390, height: 844 }, hasTouch: true });
       const d = g.driver;
       await d.ready();
       await d.quickStart();
@@ -55,7 +114,3 @@ export const specs = [
     },
   },
 ];
-
-function dmReplyForAll() {
-  return [{ match: /./, reply: dmReply({ narration: "You look yourself over." }) }];
-}
