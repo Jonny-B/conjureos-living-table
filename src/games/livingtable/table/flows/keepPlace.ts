@@ -54,7 +54,7 @@ export function installKeepPlace(tc: TableCtx): void {
   /** The player is leaving (the window closes, the page is hidden): keep what there is and send it now. */
   function keepPlaceNow(): void {
     if (settled()) write(tc.st(), toSnapshot(tc.st()));
-    tc.host.storage.saveNow?.();
+    tc.host.storage.saveNow?.(true);
   }
 
   /** The DM is being asked: what this game comes back as if no answer is ever seen. */

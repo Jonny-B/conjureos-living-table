@@ -9,6 +9,8 @@
 //                  the player chose, not into the fight they had left for it
 //   two windows    two windows of the game do not lose each other's
 //   two accounts   a game continued without a connection that turns out to be another account's ends, and nothing of it goes into this one
+//   cleared        after "Don't allow", a browser ConjureOS cleared for another account still has the game to continue, and the line under it is
+//                  read whole on a phone
 
 const WITH_SERVER = { art: true };
 const T = 15000;
@@ -323,6 +325,33 @@ export const specs = [
         assert.ok(!back.includes("Good evening."));
         await g.close();
       }
+    },
+  },
+
+  {
+    name: "after Don't allow the game comes back on a browser that was cleared for another account, and the line under it says where it is kept, whole on a phone too",
+    async run({ newGame, assert }) {
+      const g = await newGame({ server: WITH_SERVER, files: true, script: dm(), viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+      g.platform.serverRefused = { code: "ACTION_BLOCKED", message: `You chose "Don't allow" for sending who you are to https://abcdefghij.supabase.co. To change that, open Settings, Apps, App permissions.` };
+      const d = g.driver;
+      await d.ready();
+      await d.quickStart();
+      await d.dismissDialogue();
+      await d.settle();
+      const line = g.page.locator(".lt-app-save");
+      await g.page.waitForFunction(() => /in your ConjureOS files/.test(document.querySelector(".lt-app-save")?.textContent ?? ""), null, { timeout: T });
+      assert.match(await line.innerText(), /^Your game saves on this device and in your ConjureOS files, not to your account\. You chose "Don't allow"/);
+      const cut = await line.evaluate((e) => [e.scrollWidth - e.clientWidth, e.scrollHeight - e.clientHeight, Math.ceil(e.getBoundingClientRect().bottom) - innerHeight]);
+      assert.ok(cut.every((x) => x <= 0), `the line is cut: ${cut.join(", ")}`);
+      for (let i = 0; i < 50 && g.platform.files.size === 0; i++) await g.page.waitForTimeout(100);
+      assert.equal(g.platform.files.size, 1, "there is a copy in the app's folder");
+      await g.page.evaluate(() => localStorage.clear());
+      await g.page.reload({ waitUntil: "load" });
+      await d.ready();
+      assert.match(await g.page.locator('[data-ltm-act="continue"]').innerText(), /Where you left off/);
+      await d.continueGame();
+      await d.settle();
+      assert.ok(await d.heroRect());
     },
   },
 

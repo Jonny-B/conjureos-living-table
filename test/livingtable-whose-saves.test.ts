@@ -6,6 +6,8 @@
  *  - another player on the same browser never sees them, never has them sent into their account, and the first one gets back
  *    what had not been sent when they return;
  *  - a device whose rows were all replaced by another device of the same account is still theirs;
+ *  - on a browser ConjureOS cleared for another account, a game the account never got comes back from the app's own folder, where
+ *    nobody else sees it, and it is written there seldom and taken away once the account has it;
  *  - signed out and "don't allow" are said in words that are true, and an unanswered question is not asked again on every save.
  *
  * Run: npx tsx --test test/livingtable-whose-saves.test.ts
@@ -26,6 +28,7 @@ import {
   statusText,
   MESSAGES,
   TABLE_KEYS,
+  type GameFolder,
   type GameStorage,
   type KeyValueStore,
   type SaveServer,
@@ -416,7 +419,7 @@ test("don't allow: the line says the saves are on this device only, why, and whe
   s.saves.write(SYNCED_SAVES_SCOPE, text(point("manual", 1)));
   await s.flush();
   const line = statusText(s.status());
-  assert.match(line, /this device only/i);
+  assert.match(line, /this device only, and is lost if another account opens the game here/i);
   assert.ok(line.includes(BLOCKED), line);
   assert.doesNotMatch(line, /could not reach/i);
   // Changed in Settings: the next sync goes through and the line follows.
@@ -460,6 +463,187 @@ test("a question nobody answered is not put up again on every save of the visit"
   assert.equal(world.calls, asked, "no further call, so no further question");
   assert.match(statusText(s.status()), /this device only/i);
   assert.match(statusText(s.status()), /next time/i);
+  s.dispose();
+});
+
+// ---- a browser cleared for another account ------------------------------------------------------------------------------------------------
+
+/** The app's own folder, one per account, as ConjureOS gives it back after a sign in (what it had uploaded). `writes` is what each write said. */
+function folders() {
+  const files = new Map<string, string>();
+  const world = {
+    as: "ann",
+    writes: [] as string[],
+    full: false,
+    has: (who: string) => files.has(who),
+    folder: {
+      read: async () => files.get(world.as) ?? Promise.reject(new Error("no such file")),
+      write: async (text: string) => {
+        if (world.full) throw new Error("quota");
+        files.set(world.as, text);
+        world.writes.push(text);
+      },
+      remove: async () => void files.delete(world.as),
+    } satisfies GameFolder,
+  };
+  return world;
+}
+const settle = (ms = 5): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const running = (minutes: number, gameId = "g1"): SavePoint =>
+  makeSavePoint("current", "", { gameId, log: [{ text: `turn ${minutes}` }] }, new Date(T0 + minutes * 60_000), `current-${minutes}-${gameId}`);
+
+test("a game kept off the account comes back after another account used this browser, and that one never sees it", async () => {
+  const world = accounts();
+  const files = folders();
+  world.refuse = new LtSaveError("blocked", BLOCKED);
+  const store = memStore();
+  const open = (): GameStorage => createGameStorage({ store, remote: world.server, folder: files.folder, account: () => SIGNED_IN_ACCOUNT, ...QUIET });
+  const ann = open();
+  await ann.ready();
+  const [here, kept] = [running(3), point("manual", 1)];
+  ann.saves.write(SYNCED_SAVES_SCOPE, text(here, kept));
+  await ann.flush();
+  await settle();
+  assert.match(statusText(ann.status()), /on this device and in your ConjureOS files, not to your account/);
+  ann.dispose();
+
+  // ConjureOS clears the browser's copy, and the folder is the other account's.
+  store.data.clear();
+  files.as = world.as = "bob";
+  const bob = open();
+  await bob.ready();
+  assert.deepEqual(idsIn(bob), []);
+  bob.saves.write(SYNCED_SAVES_SCOPE, text(running(5, "bobs")));
+  await bob.flush();
+  await settle();
+  bob.dispose();
+
+  store.data.clear();
+  files.as = world.as = "ann";
+  const back = open();
+  await back.ready();
+  assert.deepEqual(idsIn(back), [here.id, kept.id], "Continue and the saves are there");
+
+  // Allowed after all: it goes to the account, the right one, and the copy goes away.
+  world.refuse = null;
+  await back.sync();
+  await settle();
+  assert.deepEqual([...world.rows("ann").keys()].filter((k) => k !== "owner").length, 2);
+  assert.equal(world.rows("bob").size, 0);
+  assert.equal(files.has("ann"), false, "nothing is left to bring back an old place");
+  assert.equal(files.has("bob"), true);
+  back.dispose();
+});
+
+test("the copy holds only what the account has not got, and is written once a minute at most", async () => {
+  const world = accounts();
+  const files = folders();
+  const s = createGameStorage({ store: memStore(), remote: world.server, folder: files.folder, account: () => SIGNED_IN_ACCOUNT, ...QUIET, copyMs: 60 });
+  await s.ready();
+  const old = point("manual", 1);
+  s.saves.write(SYNCED_SAVES_SCOPE, text(running(2), old));
+  await s.flush();
+  await settle();
+  assert.equal(files.writes.length, 0, "a game the account has is not copied");
+
+  world.down = true;
+  for (let i = 3; i < 13; i++) {
+    s.saves.write(SYNCED_SAVES_SCOPE, text(running(i), old));
+    await s.flush();
+    await settle(1);
+  }
+  assert.equal(files.writes.length, 1);
+  const first = JSON.parse(files.writes[0]!) as { saves: SavePoint[] };
+  assert.deepEqual(first.saves.map((x) => x.id), ["current-3-g1"], "the save the account has is not sent about again");
+  // Leaving does not wait for the minute, and a copy that would say the same again is not written.
+  s.saveNow!(true);
+  await settle();
+  assert.equal(files.writes.length, 2);
+  await s.flush();
+  await settle(120);
+  assert.equal(files.writes.length, 2);
+  s.dispose();
+});
+
+test("another device's copy is taken in, not written over", async () => {
+  const world = accounts();
+  const files = folders();
+  world.refuse = new LtSaveError("blocked", BLOCKED);
+  const open = (): GameStorage => createGameStorage({ store: memStore(), remote: world.server, folder: files.folder, account: () => SIGNED_IN_ACCOUNT, ...QUIET, copyMs: 0 });
+  const laptop = open();
+  await laptop.ready();
+  const desk = open();
+  await desk.ready();
+  const [a, b] = [point("manual", 1), point("manual", 2)];
+  laptop.saves.write(SYNCED_SAVES_SCOPE, text(a));
+  await laptop.flush();
+  await settle();
+  desk.saves.write(SYNCED_SAVES_SCOPE, text(b));
+  await desk.flush();
+  await settle();
+  assert.deepEqual(idsIn(desk), [b.id, a.id]);
+  assert.deepEqual((JSON.parse(files.writes.at(-1)!) as { saves: SavePoint[] }).saves.map((x) => x.id), [b.id, a.id]);
+  laptop.dispose();
+  desk.dispose();
+});
+
+test("a game that turns out to be somebody else's does not come back into this account by way of the copy", async () => {
+  const world = accounts();
+  const files = folders();
+  const store = memStore();
+  const open = (): GameStorage => createGameStorage({ store, remote: world.server, folder: files.folder, account: () => SIGNED_IN_ACCOUNT, ...QUIET, copyMs: 0 });
+  const ann = open();
+  await ann.ready();
+  ann.saves.write(SYNCED_SAVES_SCOPE, text(running(1, "anns"), point("manual", 1)));
+  await ann.flush();
+  ann.dispose();
+
+  // Bob signs in on the same browser with no connection, and goes on with the game he finds.
+  files.as = world.as = "bob";
+  world.down = true;
+  const bob = open();
+  await bob.ready();
+  bob.saves.write(SYNCED_SAVES_SCOPE, text(running(2, "anns"), point("manual", 1)));
+  await bob.flush();
+  await settle();
+  assert.equal(files.has("bob"), true);
+
+  // The connection is back: hers is put aside, and what he saves next is only his.
+  world.down = false;
+  await bob.sync();
+  const his = point("manual", 9);
+  bob.saves.write(SYNCED_SAVES_SCOPE, text(his));
+  await bob.flush();
+  world.down = true;
+  bob.saves.write(SYNCED_SAVES_SCOPE, text(running(10, "bobs"), his));
+  await bob.flush();
+  await settle();
+  assert.ok(idsIn(bob).every((id) => !id.includes("anns")), idsIn(bob).join(", "));
+  bob.dispose();
+  store.data.clear();
+  world.down = false;
+  const again = open();
+  await again.ready();
+  await again.flush();
+  assert.ok(idsIn(again).every((id) => !id.includes("anns")), idsIn(again).join(", "));
+});
+
+test("where no copy can be kept, the line says how long the game stays", async () => {
+  const world = accounts();
+  const files = folders();
+  files.full = true;
+  world.refuse = new LtSaveError("blocked", BLOCKED);
+  const s = createGameStorage({ store: memStore(), remote: world.server, folder: files.folder, account: () => SIGNED_IN_ACCOUNT, ...QUIET });
+  await s.ready();
+  s.saves.write(SYNCED_SAVES_SCOPE, text(point("manual", 1)));
+  await s.flush();
+  await settle();
+  assert.match(statusText(s.status()), /this device only, and is lost if another account opens the game here/);
+  // Without a connection ConjureOS cannot upload the copy either, so nothing is promised.
+  world.refuse = null;
+  world.down = true;
+  await s.sync();
+  assert.match(statusText(s.status()), /goes to your account when the connection is back\. Until then, it is lost if another account opens the game here\./);
   s.dispose();
 });
 

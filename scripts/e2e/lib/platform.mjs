@@ -56,6 +56,10 @@ export async function installPlatform(page, opts = {}) {
     serverCalls: [],
     /** Set to a message to make every games-db save call fail like an outage (the page keeps its saves on the device). */
     serverDown: null,
+    /** Set to { code, message } to have ConjureOS itself turn every games-db save call down ("Don't allow" is ACTION_BLOCKED). */
+    serverRefused: null,
+    /** The app's own ConjureOS folder (`files: true` or a Map), by file name: it is the account's, so it outlives the browser's storage. */
+    files: opts.files instanceof Map ? opts.files : new Map(),
     /** Every ai.complete call, in order: { n, at, system, messages, maxTokens, tier, temperature, answered }. */
     calls: [],
     /** Calls no script entry matched. */
@@ -159,6 +163,7 @@ export async function installPlatform(page, opts = {}) {
       const m = opts.assetManifest ? opts.assetManifest(params.template) : null;
       return m ? m : { error: "no art served in this test" };
     }
+    if (platform.serverRefused) return { __refused: platform.serverRefused };
     if (platform.serverDown) throw new Error(platform.serverDown);
     if (params.game !== "livingtable") return { error: "bad_game" };
     if (action === "ltSaveList") {
@@ -182,9 +187,16 @@ export async function installPlatform(page, opts = {}) {
     return { error: `e2e platform: games-db action ${action} is not played` };
   };
   if (opts.server) await page.exposeFunction("__e2eGamesDb", serverHandle);
+  if (opts.files) {
+    await page.exposeFunction("__e2eFiles", async (op, name, text) => {
+      if (op === "write") platform.files.set(name, text);
+      else if (op === "rm") platform.files.delete(name);
+      else return platform.files.get(name) ?? null;
+    });
+  }
 
   // The init script runs before the page's own scripts, in every frame.
-  await page.addInitScript(({ extras, server, who }) => {
+  await page.addInitScript(({ extras, server, who, files }) => {
     // Streaming: the page keeps the request's onChunk by an id, and Node calls __e2eEmit with each piece (see `stream` above).
     const chunks = new Map();
     let nextId = 1;
@@ -215,10 +227,19 @@ export async function installPlatform(page, opts = {}) {
       window.__conjureos.actions = {
         invoke: async (_appPath, name, params) => {
           if (name !== "gamesDb") throw new Error("e2e platform: no action " + name);
-          return await window.__e2eGamesDb(JSON.parse(JSON.stringify(params)));
+          const out = await window.__e2eGamesDb(JSON.parse(JSON.stringify(params)));
+          if (out?.__refused) throw Object.assign(new Error(out.__refused.message), { code: out.__refused.code });
+          return out;
         },
       };
       window.__conjureos.auth = { whoami: async () => who };
+    }
+    if (files) {
+      window.__vfs = {
+        read: async (name) => (await window.__e2eFiles("read", name)) ?? Promise.reject(new Error("no such file")),
+        write: (name, text) => window.__e2eFiles("write", name, text),
+        rm: (name) => window.__e2eFiles("rm", name),
+      };
     }
     // The art bridge first, then the spec's own init (which may replace it), each as its own function so their declarations cannot clash.
     for (const extra of extras) {
@@ -229,7 +250,7 @@ export async function installPlatform(page, opts = {}) {
         console.error("e2e platform extra init failed", e);
       }
     }
-  }, { extras: [artInit(opts.art), opts.extraInit ?? null].filter(Boolean), server: !!opts.server, who: opts.who ?? { signedIn: true } /* what ConjureOS tells an app without the identity permission */ });
+  }, { extras: [artInit(opts.art), opts.extraInit ?? null].filter(Boolean), server: !!opts.server, files: !!opts.files, who: opts.who ?? { signedIn: true } /* what ConjureOS tells an app without the identity permission */ });
 
   return platform;
 }

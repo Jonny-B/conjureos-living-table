@@ -37,6 +37,11 @@
  * running game: when two devices each played on, the newer stays it and the other is
  * set aside as a save. A server row this build cannot read (another save version) is left alone, never deleted.
  *
+ * The browser's copy goes when another account opens the game here (ConjureOS clears an app's browser storage then). So a game the
+ * account has not got is copied to the app's own ConjureOS folder too (GameFolder), and read back from there on a browser that holds
+ * nothing. That folder belongs to the account, but a sign out empties it here: what comes back is what ConjureOS had uploaded, so the
+ * copy saves a game after "Don't allow" and not one whose player signs out without a connection. The line under the game says which.
+ *
  * Local keys, all the table's own (the manifest cache keeps `livingtable:manifest:v3:*`
  * and the bench keeps `livingtable-bench-*`, which this never reads):
  *
@@ -130,6 +135,31 @@ export function writeEnvelope(store: KeyValueStore | null, key: string, body: Re
   }
 }
 
+// ---- the app's folder -------------------------------------------------------
+
+/** The one file the storage keeps in the app's own ConjureOS folder. `read` rejects when there is none. */
+export interface GameFolder {
+  read(): Promise<string>;
+  write(text: string): Promise<void>;
+  remove(): Promise<void>;
+}
+
+/** Its name sorts before the app's own files: ConjureOS brings a folder back in that order after a sign in, so the copy is there before the game can be opened. */
+const COPY_FILE = "game-copy.json";
+/** How often the copy is written while a game goes on: each one is an upload of every save the account has not got. */
+const COPY_EVERY_MS = 60_000;
+
+/** The app's folder through ConjureOS (a name with no path is a file in it), or null outside ConjureOS. */
+function appFolder(): GameFolder | null {
+  const vfs = (globalThis as { __vfs?: { read?(p: string): Promise<string>; write?(p: string, t: string): Promise<unknown>; rm?(p: string): Promise<unknown> } }).__vfs;
+  if (typeof vfs?.read !== "function" || typeof vfs.write !== "function" || typeof vfs.rm !== "function") return null;
+  return {
+    read: () => vfs.read!(COPY_FILE),
+    write: async (text) => void (await vfs.write!(COPY_FILE, text)),
+    remove: async () => void (await vfs.rm!(COPY_FILE)),
+  };
+}
+
 // ---- the server -------------------------------------------------------------
 
 /** The four save calls the storage makes. The default is bridge/gamesApi.ts; a test passes its own (a counter, an outage). */
@@ -199,7 +229,7 @@ export function statusText(s: StorageStatus): string {
 }
 
 export const MESSAGES = {
-  offline: "Could not reach the save server. Your game saves on this device and goes to your account when the connection is back.",
+  offline: "Could not reach the save server. Your game saves on this device and goes to your account when the connection is back. Until then, it is lost if another account opens the game here.",
   tooLarge: "A save or adventure is too big for the save server, so it stays on this device only.",
   tooMany: "Your account is holding as many saves as it can, so the newest ones are only on this device for now.",
   badKey: "The save server turned down a save, so it stays on this device only.",
@@ -213,7 +243,8 @@ export const MESSAGES = {
 } as const;
 
 /** ConjureOS would not let the save calls go: its own reason (which says where to change it), after what that means for the game. */
-export const deviceOnlyMessage = (reason: string): string => `Your game saves on this device only. ${reason}`;
+export const deviceOnlyMessage = (reason: string, copied: boolean): string =>
+  `${copied ? "Your game saves on this device and in your ConjureOS files, not to your account." : "Your game saves on this device only, and is lost if another account opens the game here."} ${reason}`;
 
 /** Why the server turned a save down, in plain words, by the reason code the server gave. */
 const REFUSAL_REASONS: Record<string, string> = {
@@ -248,10 +279,10 @@ const OUTAGE_STREAK = 3;
  * "signed out" when it could not renew the sign in without a connection: `signedOut` is whether it said nobody is signed in, and without that
  * the call failed like any other that did not get through.
  */
-function hostRefusal(e: unknown, signedOut: boolean): string | null {
+function hostRefusal(e: unknown, signedOut: boolean, copied: boolean): string | null {
   if (!(e instanceof LtSaveError)) return null;
   if (e.code === "signed_out") return signedOut ? MESSAGES.signedOut : MESSAGES.offline;
-  return e.code === "blocked" || e.code === "unanswered" ? deviceOnlyMessage(e.message) : null;
+  return e.code === "blocked" || e.code === "unanswered" ? deviceOnlyMessage(e.message, copied) : null;
 }
 
 /** The one line for what the server refused: the most telling reason among them. */
@@ -274,6 +305,10 @@ export interface GameStorageOptions {
    * saves on the device only). Pass null for none, or a SaveServer. Resolved on each use.
    */
   remote?: SaveServer | null;
+  /** The app's own ConjureOS folder. Default: window.__vfs when there is one. Pass null for none. Resolved on each use. */
+  folder?: GameFolder | null;
+  /** How often at most the copy in that folder is written. Default a minute. */
+  copyMs?: number;
   /** How long `ready()` waits for the server before it lets the game start from the cache. Default 4000. */
   readyTimeoutMs?: number;
   /**
@@ -355,9 +390,14 @@ interface SyncEnv {
   migrated: boolean;
   lastSyncedAt: string | null;
   owner: string | null;
+  /** The start of the name on every copy this browser writes to the app's folder, null when it has written none. */
+  copyBy: string | null;
+  /** The name on the copy in the app's folder whose saves were brought in here: another device wrote it, or this browser before it was cleared. */
+  copyTaken: string | null;
 }
 
-const emptyEnv = (): SyncEnv => ({ known: new Set(), dropped: new Set(), currentId: null, currentAt: null, currentStamp: null, offeredId: null, rejected: {}, migrated: false, lastSyncedAt: null, owner: null });
+const emptyEnv = (): SyncEnv => ({ known: new Set(), dropped: new Set(), currentId: null, currentAt: null, currentStamp: null, offeredId: null, rejected: {}, migrated: false, lastSyncedAt: null, owner: null, copyBy: null, copyTaken: null });
+const randomTag = (): string => `${OWNER_TAG}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 
 /** A fast 53-bit string hash (cyrb53), base 36. Names a written adventure's row from its text. */
 export function hashText(text: string): string {
@@ -431,6 +471,13 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
   let queuedPush: Promise<SyncResult> | null = null;
   let chain: Promise<unknown> = Promise.resolve();
   let unanswered: string | null = null; // set for the rest of the visit when ConjureOS asked about the save server and got no answer
+  let refusal: string | null = null; // ConjureOS's reason, while the line under the game is the one that gives it
+  let copyFailed = false; // the app's folder did not take the last copy
+  let copyTimer: ReturnType<typeof setTimeout> | null = null;
+  let copyAt = -Infinity; // when the last copy was written
+  let copyText: string | null = null; // and what it said, so the same one is not written again
+  let copyChain: Promise<unknown> = Promise.resolve();
+  let looked: boolean | null = null; // whether the copy in the app's folder has been looked for on this browser
   const unavailableCount = new Map<string, number>(); // per key, the syncs in a row that failed as unavailable (this visit only)
 
   const fail = (msg: string): void => {
@@ -492,6 +539,8 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
       env.migrated = raw.migrated === true;
       if (typeof raw.lastSyncedAt === "string") env.lastSyncedAt = raw.lastSyncedAt;
       if (typeof raw.owner === "string") env.owner = raw.owner;
+      if (typeof raw.copyBy === "string") env.copyBy = raw.copyBy;
+      if (typeof raw.copyTaken === "string") env.copyTaken = raw.copyTaken;
     }
     envMem = env;
     return env;
@@ -510,6 +559,8 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
       migrated: env.migrated,
       lastSyncedAt: env.lastSyncedAt,
       owner: env.owner,
+      copyBy: env.copyBy,
+      copyTaken: env.copyTaken,
     });
   };
 
@@ -547,7 +598,9 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
       const keep = typeof before?.saves === "string" ? unionSaves(before.saves, saves) : saves;
       writeEnvelope(store(), key, { saves: keep, texts: [...new Set([...had, ...texts])] });
     }
-    envMem = emptyEnv();
+    // The copy in the app's folder holds the same saves: it stays known by name, so they are not brought in again from there.
+    const { copyBy, copyTaken } = loadEnv();
+    envMem = { ...emptyEnv(), copyBy, copyTaken };
     tell(asideListeners);
   };
 
@@ -605,7 +658,7 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     if (tag !== null && loadEnv().owner !== tag) changed = bringBack(tag) || changed;
     let owner = tag;
     if (owner === null) {
-      owner = `${OWNER_TAG}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+      owner = randomTag();
       try {
         await remote.put(OWNER_KEY, "current", owner, { v: 1 });
       } catch (e) {
@@ -671,6 +724,101 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
   const pendingCount = (): number => {
     const o = outstanding();
     return o.puts.length + o.deletes.length + (o.current ? 1 : 0);
+  };
+
+  // ---- the copy in the app's folder
+
+  const folder = (): GameFolder | null => (opts.folder !== undefined ? opts.folder : appFolder());
+  const readCopy = async (): Promise<Record<string, unknown> | null> => {
+    try {
+      const raw: unknown = JSON.parse((await folder()?.read()) ?? "null");
+      return typeof raw === "object" && raw !== null && (raw as { v?: unknown }).v === STORAGE_VERSION ? (raw as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  /** Whether everything in the copy of this name is here already: this browser wrote it, or took it in. */
+  const copyIsHere = (by: string): boolean => {
+    const env = loadEnv();
+    return (env.copyBy !== null && by.startsWith(`${env.copyBy}.`)) || by === env.copyTaken;
+  };
+
+  /** Bring what another device's copy holds into this device's saves. Returns whether anything came. */
+  const takeCopy = async (): Promise<boolean> => {
+    const copy = await readCopy();
+    if (!copy || typeof copy.by !== "string" || copyIsHere(copy.by)) return false;
+    const d = desired();
+    const came = parseSaves(JSON.stringify(copy.saves ?? null)).filter((s) => !d.saves.some((x) => x.id === s.id));
+    const texts = (Array.isArray(copy.texts) ? copy.texts : []).filter((t): t is string => typeof t === "string" && !d.ai.includes(t));
+    if (came.length > 0) noteLocal(writeLocal(savesKey, "text", serializeSaves(parseSaves(serializeSaves(withRunning(d.saves, came, loadEnv()).sort(newestFirst))))));
+    if (texts.length > 0) noteLocal(writeLocal(TABLE_KEYS.aiAdventures, "texts", [...d.ai, ...texts]));
+    loadEnv().copyTaken = copy.by;
+    saveEnv();
+    return came.length > 0 || texts.length > 0;
+  };
+
+  const writeCopy = async (): Promise<void> => {
+    // Never over what another device left there.
+    if (await takeCopy()) notifyChange();
+    const env = loadEnv();
+    const d = desired();
+    const saves = d.saves.filter((s) => (ownRow(s) ? !env.known.has(saveRowKey(s.id)) : s.id !== env.currentId));
+    const texts = d.ai.filter((t) => !env.known.has(aiRowKey(t)));
+    if (saves.length === 0 && texts.length === 0) return;
+    const text = JSON.stringify({ saves, texts });
+    if (text === copyText) return;
+    if (env.copyBy === null) {
+      env.copyBy = randomTag();
+      saveEnv();
+    }
+    copyAt = Date.now();
+    try {
+      await folder()?.write(JSON.stringify({ v: STORAGE_VERSION, by: `${env.copyBy}.${copyAt.toString(36)}`, saves, texts }));
+      copyText = text;
+      copyFailed = false;
+    } catch {
+      copyFailed = true;
+      if (refusal === null) return;
+      serverFailure = deviceOnlyMessage(refusal, false);
+      if (unanswered !== null) unanswered = serverFailure;
+      publish("error", localFailure ?? serverFailure);
+    }
+  };
+
+  /** Something here is not in the account: copy it, once the last copy is old enough. */
+  const keepCopy = (): void => {
+    if (disposed || copyTimer !== null || folder() === null) return;
+    copyTimer = setTimeout(copyNow, Math.max(0, copyAt + (opts.copyMs ?? COPY_EVERY_MS) - Date.now()));
+    (copyTimer as { unref?: () => void }).unref?.();
+  };
+  /** Write the copy that waits for its time. */
+  const copyNow = (): void => {
+    if (copyTimer === null) return;
+    clearTimeout(copyTimer);
+    copyTimer = null;
+    copyChain = copyChain.then(writeCopy);
+  };
+
+  /** The account has everything: a copy with nothing more in it goes. */
+  const dropCopy = (): void => {
+    if (copyTimer !== null) clearTimeout(copyTimer);
+    copyTimer = null;
+    const left = (): boolean => loadEnv().copyBy !== null || loadEnv().copyTaken !== null;
+    if (!left()) return;
+    copyChain = copyChain.then(async () => {
+      if (!left()) return;
+      const by = (await readCopy())?.by;
+      try {
+        if (typeof by === "string" && copyIsHere(by)) await folder()?.remove();
+      } catch {
+        return; // still there: the next sync tries again
+      }
+      copyText = null;
+      loadEnv().copyBy = null;
+      loadEnv().copyTaken = null;
+      saveEnv();
+    });
   };
 
   // ---- status
@@ -872,7 +1020,7 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     /** One key failed. A refusal for good parks that key alone; running out of room or an outage stops the push; anything else is counted against the key. */
     const refuse = (key: string, e: unknown): void => {
       const code = errorCode(e);
-      if (hostRefusal(e, saidSignedOut()) !== null) throw e; // it is about this app's calls, not about the row: the whole run ends here
+      if (hostRefusal(e, saidSignedOut(), false) !== null) throw e; // it is about this app's calls, not about the row: the whole run ends here
       if (code === "too_many") {
         answered = true;
         streak = 0;
@@ -977,14 +1125,22 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     // ConjureOS put the question up and nobody answered: the next call would put it up again, so this visit makes none.
     if (unanswered !== null) {
       publish("error", unanswered);
+      keepCopy();
       return { ...result, ok: false, pending: pendingCount(), message: unanswered };
     }
     checkOwner();
+    // A browser this game has not been on, or one that was cleared for another account: what was copied to the app's folder comes back first.
+    looked ??= readEnvelope(store(), TABLE_KEYS.sync) !== null;
+    if (!looked) {
+      looked = true;
+      if (await takeCopy()) notifyChange();
+    }
     // The running game takes the place of the one the account holds, so what the account holds is read first: another device may have played on.
     if (mustLook() || outstanding().auto) doPull = true;
     publish("syncing", null);
     let problem: string | null = null;
     let refusedByHost = false;
+    refusal = null;
     try {
       let pulled = false;
       let pullRefusal: string | null = null;
@@ -1003,10 +1159,11 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
       if (problem === null && pullRefusal !== null) problem = rejectionMessage([pullRefusal]);
     } catch (e) {
       const code = errorCode(e);
-      const host = hostRefusal(e, saidSignedOut());
+      const host = hostRefusal(e, saidSignedOut(), folder() !== null && !copyFailed);
       if (host !== null) {
         problem = host;
         refusedByHost = true;
+        if (code !== "signed_out") refusal = (e as LtSaveError).message;
         if (code === "unanswered") unanswered = host;
       } else problem = code === "too_many" ? MESSAGES.tooMany : PERMANENT_CODES.has(code) ? rejectionMessage([code]) : MESSAGES.offline;
     }
@@ -1025,6 +1182,8 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     }
     if (failure === null && result.pending === 0) env.lastSyncedAt = new Date().toISOString();
     saveEnv();
+    if (result.pending > 0 || refused.length > 0) keepCopy();
+    else dropCopy();
     if (failure) {
       result.ok = false;
       result.message = failure;
@@ -1124,6 +1283,7 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
       if (o.auto && (retryTimer !== null || unanswered !== null)) {
         // The account is out of reach and the retry is set: it takes this one along, and the line goes on saying so.
         if (localFailure) publish("error", localFailure);
+        keepCopy();
         return;
       }
       publish("syncing", null);
@@ -1163,7 +1323,10 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     ownedCache,
     ownerKnown: sync,
     flush: requestFlush,
-    saveNow: sendNow,
+    saveNow(leaving) {
+      sendNow();
+      if (leaving) copyNow();
+    },
     status: snapshotStatus,
     onStatus(cb) {
       statusListeners.add(cb);
@@ -1179,6 +1342,7 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     },
     dispose() {
       sendNow();
+      copyNow();
       disposed = true;
       if (retryTimer !== null) clearTimeout(retryTimer);
       retryTimer = null;
