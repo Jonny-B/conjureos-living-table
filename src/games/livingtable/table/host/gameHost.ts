@@ -27,6 +27,7 @@ import { ADVENTURE_FILES } from "../adventures/data";
 import { PLAYABLE_ARCHETYPE_IDS } from "../../characters/templates";
 import { ARCHETYPE_IDS, TEMPLATE_OF_ARCHETYPE } from "../../characters/equipmentTypes";
 import { createTableSession, type TableSession } from "../mountTable";
+import { liveGame } from "../flows/mainMenu";
 import { bindAdventures } from "../adventureCatalog";
 import { bindCatalog, catalogBound } from "../catalog";
 import { createSaveBook, fromSnapshot } from "../snapshot";
@@ -90,6 +91,11 @@ export interface GameHost {
   ownerKnown(): boolean;
   /** Called when the owner becomes known after `open()` (a late `whoami`). Returns the unsubscribe. */
   onOwner(cb: () => void): () => void;
+  /**
+   * Called when the game on screen has ended because this device's saves turned out to be another account's. The window has to go, and a new one
+   * stands on the session given: it opens at the main menu, which says why. Nothing the old window still writes is kept. Returns the unsubscribe.
+   */
+  onEnded(cb: (session: TableSession) => void): () => void;
   /** Let go of the subscriptions and timers. Safe to call twice. */
   dispose(): void;
 }
@@ -109,6 +115,9 @@ export function resetFailedResumes(): void {
 export function playableHeroes(): ArchetypeId[] {
   return ARCHETYPE_IDS.filter((id) => TEMPLATE_OF_ARCHETYPE[id] === "fantasy" && PLAYABLE_ARCHETYPE_IDS.includes(id));
 }
+
+/** What the main menu says when the game on screen was another account's. */
+export const NOT_THIS_ACCOUNT = "The game that was open belongs to another account, so it was closed.";
 
 /** The page names that mean "served from this machine": local development and the e2e harness. */
 const LOCAL_HOSTNAMES: readonly string[] = ["localhost", "127.0.0.1"];
@@ -221,11 +230,15 @@ export function createGameHost(options: GameHostOptions = {}): GameHost {
   let opened: Promise<TableSession> | null = null;
   let unsubscribeChange: (() => void) | null = null;
   let unsubscribeStatus: (() => void) | null = null;
+  let unsubscribeAside: (() => void) | null = null;
   let disposed = false;
+  /** The session the window is on: the one `open()` gave, until the game on screen has to end. */
+  let made: TableSession | null = null;
   let ownerUnknown = false;
   let resumedId: string | null = null;
   let lateTimer: ReturnType<typeof setTimeout> | null = null;
   const ownerListeners = new Set<() => void>();
+  const endListeners = new Set<(session: TableSession) => void>();
 
   async function open(): Promise<TableSession> {
     // Whether somebody is signed in, so there is an account to save to. With a server to talk to, an answer that says nobody is, or
@@ -243,33 +256,52 @@ export function createGameHost(options: GameHostOptions = {}): GameHost {
     await Promise.all([art.load(), storage.ready()]);
     // The player lands on the main menu with Continue on their newest save, unless the owner is unknown, or the save is one the window
     // already failed to mount, or the screen asked for a plain start. The game is never put into a save for them.
-    const made = withCatalog(() => {
-      const book = createTableSession(host);
-      book.continueId = continueFor(book);
-      book.continueOff = whyOff();
-      resumedId = book.continueId;
-      return book;
-    });
+    const first = startSession();
+    made = first;
+    resumedId = first.continueId ?? null;
     // A save that arrives late (another device, after the wait gave up) joins the book the window keeps.
-    unsubscribeChange = storage.onChange(() => {
-      if (disposed) return;
-      reread(made);
-    });
+    unsubscribeChange = storage.onChange(reread);
+    unsubscribeAside = storage.onPutAside(endGame);
     // Why Continue is off follows the sync: a pull that ends with nothing says so as well.
     unsubscribeStatus = storage.onStatus(() => {
       const why = whyOff();
-      if (disposed || why === made.continueOff) return;
+      if (disposed || !made || why === made.continueOff) return;
       made.continueOff = why;
       made.onSaves?.();
     });
-    if (ownerUnknown) askLater(made, 0);
-    return made;
+    if (ownerUnknown) askLater(0);
+    return first;
+  }
+
+  /** A session at the main menu, on the saves this device holds now. */
+  function startSession(): TableSession {
+    return withCatalog(() => {
+      const session = createTableSession(host);
+      session.continueId = continueFor(session);
+      session.continueOff = whyOff();
+      return session;
+    });
+  }
+
+  /**
+   * This device's copy was another account's and is out of the way. A game on screen is of that copy: it ends here, and its book is closed first,
+   * so nothing it still has under way (a rest, an arrival, an answer playing out) goes into this account.
+   */
+  function endGame(): void {
+    if (disposed || !made) return;
+    if (!liveGame(made)) return reread();
+    made.saves = { list: () => [], add: () => {}, keep: () => "", find: () => undefined };
+    made = startSession();
+    made.notice = NOT_THIS_ACCOUNT;
+    for (const cb of [...endListeners]) cb(made);
   }
 
   /** The device's copy changed under the book the window keeps: read it again, and let an open menu know. */
-  function reread(made: TableSession): void {
+  function reread(): void {
+    if (disposed || !made) return;
     made.saves = withCatalog(() => createSaveBook(storage.saves));
-    made.continueId = withCatalog(() => continueFor(made));
+    const session = made;
+    made.continueId = withCatalog(() => continueFor(session));
     made.continueOff = whyOff();
     made.onSaves?.();
   }
@@ -293,7 +325,7 @@ export function createGameHost(options: GameHostOptions = {}): GameHost {
   }
 
   /** The owner is still unknown after opening: ask again now and then. When it answers, the sync starts and the book is read again. */
-  function askLater(made: TableSession, n: number): void {
+  function askLater(n: number): void {
     const every = options.whoamiLateMs ?? 8000;
     if (every <= 0 || disposed) return;
     lateTimer = setTimeout(() => {
@@ -301,11 +333,11 @@ export function createGameHost(options: GameHostOptions = {}): GameHost {
       void askWho().then(async (answer) => {
         if (disposed) return;
         who = answer ?? who;
-        if (storage.waitingForOwner()) return askLater(made, n + 1);
+        if (storage.waitingForOwner()) return askLater(n + 1);
         ownerUnknown = false;
         await storage.ownerKnown();
         if (disposed) return;
-        reread(made);
+        reread();
         for (const cb of [...ownerListeners]) cb();
       });
     }, Math.min(every * 2 ** n, Math.max(every, 60_000)));
@@ -325,16 +357,23 @@ export function createGameHost(options: GameHostOptions = {}): GameHost {
       ownerListeners.add(cb);
       return () => void ownerListeners.delete(cb);
     },
+    onEnded(cb) {
+      endListeners.add(cb);
+      return () => void endListeners.delete(cb);
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
       if (lateTimer !== null) clearTimeout(lateTimer);
       lateTimer = null;
       ownerListeners.clear();
+      endListeners.clear();
       unsubscribeChange?.();
       unsubscribeChange = null;
       unsubscribeStatus?.();
       unsubscribeStatus = null;
+      unsubscribeAside?.();
+      unsubscribeAside = null;
       dm.dispose();
       storage.dispose();
       art.dispose();

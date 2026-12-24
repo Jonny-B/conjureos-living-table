@@ -107,12 +107,15 @@ export function installMainMenu(tc: TableCtx, ui: { open: typeof openMainMenu } 
     tc.closeViews();
     tc.closeScreens();
     const t = target();
+    const notice = tc.session.notice ?? undefined;
+    tc.session.notice = null;
     const gm = tc as unknown as GameMenuApi;
     const menu = ui.open(tc.stageWrap, {
       style: tc.textStyle,
       canContinue: t.kind !== "none",
       continueHint: hintFor(t),
       offHint: tc.session.continueOff ?? undefined,
+      notice,
       credits: creditLines(),
       onContinue: () => doContinue(target()),
       onNew: doNew,

@@ -39,6 +39,8 @@ export interface MainMenuOptions {
   continueHint: string;
   /** The line under a Continue that is off, when there is more to say than that there is no game yet. */
   offHint?: string;
+  /** Something the player has to know before they choose; it stands where the line under the title does. */
+  notice?: string;
   credits: readonly CreditLine[];
   onContinue(): void;
   onNew(): void;
@@ -102,6 +104,7 @@ const CSS = `
 .ltm[data-style="pixel"] .ltm-title{text-transform:uppercase;letter-spacing:.06em}
 .ltm-sub{margin:0 0 10px;text-align:center;font-size:clamp(13px,3.6vw,15px);color:#98a5d8;overflow-wrap:anywhere}
 .ltm[data-style="storybook"] .ltm-sub{color:#d9c79b;font-style:italic}
+.ltm[data-style] .ltm-sub.is-notice{color:inherit;font-style:normal;font-weight:700;line-height:1.4}
 .ltm-btn{appearance:none;font:inherit;color:inherit;margin:0;width:100%;min-width:0;min-height:52px;padding:8px 14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;cursor:pointer;text-align:center;box-sizing:border-box}
 .ltm-btn:disabled{opacity:.45;cursor:default}
 .ltm-btn:focus-visible{outline:3px solid #ffc72a;outline-offset:2px}
@@ -168,7 +171,8 @@ export function openMainMenu(host: HTMLElement, opts: MainMenuOptions): MainMenu
     root.replaceChildren();
     const card = node("div", "ltm-card");
     root.append(card);
-    card.append(node("h2", "ltm-title", "The Living Table"), node("p", "ltm-sub", "An AI dungeon master runs your story. The dice are real."));
+    card.append(node("h2", "ltm-title", "The Living Table"), node("p", `ltm-sub${opts.notice ? " is-notice" : ""}`, opts.notice ?? "An AI dungeon master runs your story. The dice are real."));
+    if (opts.notice) card.querySelector(".ltm-sub")!.setAttribute("role", "alert");
     const acts: Record<MenuAct, () => void> = {
       continue: () => opts.onContinue(),
       new: () => opts.onNew(),

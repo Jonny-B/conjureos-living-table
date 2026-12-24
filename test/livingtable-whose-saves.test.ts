@@ -18,7 +18,7 @@ import { makeSavePoint, parseSaves, serializeSaves, type SavePoint } from "../sr
 import { adventureById, adventureHero, bindAdventures, unbindAdventures } from "../src/games/livingtable/table/adventureCatalog";
 import { newAdventurePlay } from "../src/games/livingtable/table/adventureRun";
 import { bindCatalog, unbindCatalog } from "../src/games/livingtable/table/catalog";
-import { createGameHost, resetFailedResumes, type GameHost, type GameHostOptions } from "../src/games/livingtable/table/host/gameHost";
+import { NOT_THIS_ACCOUNT, createGameHost, resetFailedResumes, type GameHost, type GameHostOptions } from "../src/games/livingtable/table/host/gameHost";
 import {
   SIGNED_IN_ACCOUNT,
   SYNCED_SAVES_SCOPE,
@@ -163,6 +163,72 @@ test("somebody else on the same browser sees none of the first player's saves, s
   assert.deepEqual(idsIn(back).sort(), [sent.id, unsent.id].sort(), "ann has hers again, the one that was never sent included");
   assert.ok([...world.rows("ann").values()].some((r) => JSON.stringify(r.payload).includes(unsent.id)), "and now it is in her account");
   assert.ok(![...world.rows("ann").values()].some((r) => JSON.stringify(r.payload).includes(his.id)), "with nothing of bob's");
+});
+
+test("a game on screen that turns out to be another account's ends there, and nothing it still does is saved into this account", async () => {
+  const world = accounts();
+  const store = memStore();
+  const a = make(store, world.server);
+  saveRatCellar(a, await a.open(), "ann's game");
+  await a.storage.flush();
+  a.dispose();
+  world.as = "bob";
+  world.down = true;
+  const b = make(store, world.server);
+  const session = await b.open();
+  assert.ok(session.continueId, "without a connection the game can be gone on with: it is nearly always the player's own");
+  // On the table: what Continue stands up.
+  const book = session.saves;
+  session.play = { ...(book.list()[0]!.data as object) } as never;
+  session.atStart = false;
+  const ended: TableSession[] = [];
+  b.onEnded((next) => void ended.push(next));
+  world.down = false;
+  await b.storage.sync();
+  assert.equal(ended.length, 1);
+  const next = ended[0]!;
+  assert.equal(next.atStart, true);
+  assert.equal(next.play, null);
+  assert.equal(next.notice, NOT_THIS_ACCOUNT);
+  assert.equal(next.continueId, null);
+  assert.deepEqual(next.saves.list(), []);
+  // The old window is still in the middle of something: a rest, and an answer it keeps.
+  const offs = [bindCatalog(b.art), bindAdventures(b.host)];
+  session.saves.add(newAdventurePlay(adventureById("rat-cellar")!, adventureHero(adventureById("rat-cellar")!, "knight" as never)), "rest", "");
+  session.saves.keep(book.list()[0]!.data, null);
+  for (const off of offs) off();
+  await b.storage.flush();
+  assert.deepEqual([...world.rows("bob").keys()], ["owner"], "bob's account holds nothing of it");
+  assert.deepEqual(idsIn(b.storage), []);
+  // What comes later reaches the window's new session.
+  saveRatCellar(b, next, "bob's own");
+  assert.equal(next.saves.list().length, 1);
+});
+
+test("at the menu, another account's saves are gone from the list at once, even when the rest of the sync fails", async () => {
+  const world = accounts();
+  const store = memStore();
+  const a = make(store, world.server);
+  saveRatCellar(a, await a.open());
+  await a.storage.flush();
+  a.dispose();
+  // Bob has a save of his own, and it cannot be fetched.
+  const his = make(memStore(), { ...world.server });
+  world.as = "bob";
+  saveRatCellar(his, await his.open());
+  await his.storage.flush();
+  his.dispose();
+  world.down = true;
+  const b = make(store, { ...world.server, get: async () => Promise.reject(new LtSaveError("unavailable", "Failed to fetch")) });
+  const session = await b.open();
+  assert.equal(session.saves.list().length, 1);
+  let ended = 0;
+  b.onEnded(() => void (ended += 1));
+  world.down = false;
+  await b.storage.sync();
+  assert.deepEqual(session.saves.list(), []);
+  assert.equal(session.continueId, null);
+  assert.equal(ended, 0, "no game was open, so none has ended");
 });
 
 test("nothing is sent before the account has been looked at: a device that starts offline sends nothing of somebody else's when the connection is back", async () => {

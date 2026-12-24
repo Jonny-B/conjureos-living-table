@@ -326,6 +326,11 @@ export interface GameStorage extends TableStorage {
   onStatus(cb: (s: StorageStatus) => void): () => void;
   /** Called after a pull changed the cache (a save or adventure that came from another device). Returns the unsubscribe. */
   onChange(cb: () => void): () => void;
+  /**
+   * Called when this device's copy turned out to be another account's and was put aside, before anything of this account's is read: a game that
+   * is open is of that copy, and must not be written again. Returns the unsubscribe.
+   */
+  onPutAside(cb: () => void): () => void;
   /** Stop the retry timer and the online listener. Safe to call twice. */
   dispose(): void;
 }
@@ -412,6 +417,7 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
   const unsaved = new Set<string>(); // the keys whose last localStorage write failed: the memory copy is the newer one
   const statusListeners = new Set<(s: StorageStatus) => void>();
   const changeListeners = new Set<() => void>();
+  const asideListeners = new Set<() => void>();
   let localFailure: string | null = null;
   let serverFailure: string | null = null;
   let envMem: SyncEnv | null = null;
@@ -542,6 +548,7 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
       writeEnvelope(store(), key, { saves: keep, texts: [...new Set([...had, ...texts])] });
     }
     envMem = emptyEnv();
+    tell(asideListeners);
   };
 
   /** What was put aside for this owner earlier comes back into the copy, so a save that never reached the account is not left behind. */
@@ -694,8 +701,8 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
   const saidSignedOut = (): boolean => opts.signedOut?.() === true;
   const unownedMessage = (): string => (saidSignedOut() ? MESSAGES.signedOut : MESSAGES.ownerUnknown);
 
-  const notifyChange = (): void => {
-    for (const cb of [...changeListeners]) {
+  const tell = (listeners: ReadonlySet<() => void>): void => {
+    for (const cb of [...listeners]) {
       try {
         cb();
       } catch {
@@ -703,6 +710,7 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
       }
     }
   };
+  const notifyChange = (): void => tell(changeListeners);
 
   // ---- the sync itself
 
@@ -749,7 +757,8 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     if (!listed || !Array.isArray(listed.saves)) throw new LtSaveError("unavailable", "The save server sent back something unreadable.");
     const meta = new Map(listed.saves.map((m) => [m.key, m] as const));
     // Whose copy this is comes first: what is not this account's is out of the way before anything is compared or sent.
-    let changed = await checkAccount(remote, meta);
+    if (await checkAccount(remote, meta)) notifyChange(); // at once: the rest of the pull can still fail
+    let changed = false;
     const env = loadEnv();
     // What to fetch is decided from the cache as it is now; the merge below re-reads it after the last await.
     const early = desired();
@@ -1163,6 +1172,10 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     onChange(cb) {
       changeListeners.add(cb);
       return () => void changeListeners.delete(cb);
+    },
+    onPutAside(cb) {
+      asideListeners.add(cb);
+      return () => void asideListeners.delete(cb);
     },
     dispose() {
       sendNow();

@@ -8,6 +8,7 @@
 //   older saves    looking through them, one after the other, leaves the running game where it was; "Load last save" after a fall goes to the save
 //                  the player chose, not into the fight they had left for it
 //   two windows    two windows of the game do not lose each other's
+//   two accounts   a game continued without a connection that turns out to be another account's ends, and nothing of it goes into this one
 
 const WITH_SERVER = { art: true };
 const T = 15000;
@@ -217,6 +218,66 @@ export const specs = [
       await g.page.getByRole("button", { name: /Load last save/ }).first().click();
       await d.settle();
       assert.deepEqual(await asked(g), [], "the rest was before both tries");
+    },
+  },
+
+  {
+    name: "another account signs in without a connection and goes on with the game it finds: once the account is there the game ends, says why, and none of it is saved into that account",
+    async run({ newGame, assert }) {
+      const hold = [{ match: /./, reply: reply({ narration: "A long answer." }), hold: true }];
+      for (const doing of ["nothing", "asking the DM"]) {
+        const g = await playing(newGame);
+        const d = g.driver;
+        await turn(g, "My own secret question.");
+        await waitSaved(g);
+        // Another account now, and its save server cannot be reached.
+        const first = [...g.platform.saves.values()];
+        g.platform.saves.clear();
+        g.platform.serverDown = "Failed to fetch";
+        await g.page.reload({ waitUntil: "load" });
+        await d.ready();
+        await d.continueGame();
+        await d.settle();
+        const calls = g.platform.calls.length;
+        if (doing === "asking the DM") {
+          g.platform.script(hold);
+          await d.ask("Is anybody there?");
+          await g.platform.waitForCalls(calls + 1);
+        }
+        g.platform.serverDown = null;
+        await g.page.evaluate(() => window.dispatchEvent(new Event("online")));
+        const menu = g.page.locator('[data-ltm-menu="main"]');
+        await menu.waitFor({ timeout: T });
+        assert.match(await menu.innerText(), /The game that was open belongs to another account, so it was closed\./, doing);
+        assert.equal(await g.page.locator('[data-ltm-act="continue"]').isEnabled(), false, "there is no game of this account to go back to");
+        g.platform.release();
+        await g.page.waitForTimeout(6500);
+        const mine = JSON.stringify([...g.platform.saves.values()]);
+        assert.doesNotMatch(mine, /secret question|anybody there|long answer/, `${doing}: ${[...g.platform.saves.keys()].join(", ")}`);
+        // The menu says it once, and a game started now is this account's.
+        g.platform.script(dm());
+        await d.quickStart("rat-cellar", "fighter", "Bo");
+        await d.dismissDialogue();
+        await d.settle();
+        await turn(g, "Good evening.");
+        await waitSaved(g);
+        await g.page.locator(".lt-app-menu").click();
+        assert.doesNotMatch(await menu.innerText(), /belongs to another account/);
+        const now = JSON.stringify([...g.platform.saves.values()]);
+        assert.match(now, /Good evening/);
+        assert.doesNotMatch(now, /secret question/);
+        // The first account is back: its game is as it was.
+        g.platform.saves.clear();
+        for (const row of first) g.platform.saves.set(row.key, row);
+        await g.page.reload({ waitUntil: "load" });
+        await d.ready();
+        await d.continueGame();
+        await d.settle();
+        const back = await asked(g);
+        assert.ok(back.includes("My own secret question."), `${doing}: ${back.join(" | ")}`);
+        assert.ok(!back.includes("Good evening."));
+        await g.close();
+      }
     },
   },
 

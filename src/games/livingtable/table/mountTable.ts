@@ -91,6 +91,8 @@ export interface TableSession {
   kept?: { play: PlayState; id: string; text: string } | null;
   /** Why Continue is off, when that is more than there being no game yet (the saves are still on their way, nobody is signed in). */
   continueOff?: string | null;
+  /** What the next main menu to open says, once: why there is no game on the table any more. */
+  notice?: string | null;
   /** Called by the host after it changed `saves`, `continueId` or `continueOff` (saves that came in late); an open main menu redraws its Continue. */
   onSaves?: () => void;
 }
