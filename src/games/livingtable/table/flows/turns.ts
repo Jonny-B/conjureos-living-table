@@ -78,7 +78,7 @@ export function installTurns(tc: TableCtx): void {
     if (save.kind !== "current") restored.log.push({ text: `Loaded: ${words}`, tone: "plain" });
     tc.said = restored.log.length;
     tc.placeLoaded(restored, save);
-    tc.hud.notice(`Loaded: ${words}`, "plain");
+    tc.hud.notice(`Loaded: ${words}`, "plain", true);
     tc.refreshAll();
     // An answer that had come and was not played out: it was paid for, so it plays now.
     const answer = tc.answerIn(restored, save.data);

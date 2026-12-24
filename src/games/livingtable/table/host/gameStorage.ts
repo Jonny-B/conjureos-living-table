@@ -242,9 +242,9 @@ export const MESSAGES = {
   notKeptHere: "Saved to your account. This device is not keeping a copy (its storage is full or turned off).",
 } as const;
 
-/** ConjureOS would not let the save calls go: its own reason (which says where to change it), after what that means for the game. */
+/** ConjureOS would not let the save calls go: its own reason (which says where to change it, and names the server by its address), after what that means for the game. */
 export const deviceOnlyMessage = (reason: string, copied: boolean): string =>
-  `${copied ? "Your game saves on this device and in your ConjureOS files, not to your account." : "Your game saves on this device only, and is lost if another account opens the game here."} ${reason}`;
+  `${copied ? "Your game saves on this device and in your ConjureOS files, not to your account." : "Your game saves on this device only, and is lost if another account opens the game here."} ${reason.replace(/https?:\/\/\S*[^\s.,;:!?)]/g, "the save server")}`;
 
 /** Why the server turned a save down, in plain words, by the reason code the server gave. */
 const REFUSAL_REASONS: Record<string, string> = {

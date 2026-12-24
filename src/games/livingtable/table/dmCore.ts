@@ -1630,6 +1630,8 @@ export function askFailureWords(e: unknown, who = "The DM"): string {
       return `${who} did not get the question, because this window was not in view. Ask again.`;
     case "timeout":
       return `${who} took too long to answer, so nothing changed. Try again.`;
+    case "offline":
+      return `${who} could not be reached, so nothing changed. You seem to be offline: ask again when the connection is back.`;
     case "busy":
       return "The AI is still busy with the last thing you asked for. Try again when it is done.";
     case "cancelled":

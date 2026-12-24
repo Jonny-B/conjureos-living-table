@@ -61,5 +61,5 @@ export interface HudCtx {
   notices: Notice[];
   fillNotice: (n: Notice) => void;
   dropNotice: (n: Notice) => void;
-  noticeNow: (words: string, tone?: "good" | "bad" | "plain") => void;
+  noticeNow: (words: string, tone?: "good" | "bad" | "plain", beside?: boolean) => void;
 }

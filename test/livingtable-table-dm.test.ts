@@ -382,6 +382,8 @@ test("the writer may spend two repair rounds and no more", async () => {
   assert.equal(f.calls.length, 3);
 });
 
+const OFFLINE = "The DM could not be reached, so nothing changed. You seem to be offline: ask again when the connection is back.";
+
 test("provider errors become codes dmCore's failFor reads, and raw provider text never reaches the player", async () => {
   const cases: [string, string, string][] = [
     ["app does not have ai.complete permission", "not_granted", "The DM needs your permission to use AI."],
@@ -394,6 +396,8 @@ test("provider errors become codes dmCore's failFor reads, and raw provider text
     ["ai timeout", "timeout", "The DM took too long to answer, so nothing changed. Try again."],
     ["ai.complete blocked: ConjureOS is in the background", "not_foreground", "The DM did not get the question, because this window was not in view. Ask again."],
     ["Anthropic 529 overloaded sk-ant-secret-detail", "upstream_error", "The DM could not answer. Try again."],
+    ["TypeError: Failed to fetch", "offline", OFFLINE],
+    ["NetworkError when attempting to fetch resource.", "offline", OFFLINE],
   ];
   for (const [text, code, words] of cases) {
     const f = fake().next(new Error(text));
@@ -406,6 +410,15 @@ test("provider errors become codes dmCore's failFor reads, and raw provider text
     assert.equal(f.calls.length, 1, "a failed call is not retried");
   }
   assert.equal(codeForError("something odd"), "upstream_error");
+  // Whatever the host's words, a failure with no connection is that; a refusal is still a refusal.
+  const online = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { value: { onLine: false }, configurable: true });
+  try {
+    assert.deepEqual(["ai.complete failed", "ai timeout", "You're out of credits."].map(codeForError), ["offline", "offline", "out_of_credits"]);
+  } finally {
+    if (online) Object.defineProperty(globalThis, "navigator", online);
+    else delete (globalThis as { navigator?: unknown }).navigator;
+  }
   assert.equal(codeForError({ code: "rate_limited" }), "rate_limited");
   assert.equal(codeForError(Object.assign(new Error("This app is using all of its budget right now."), { code: "app_budget_busy" })), "rate_limited", "busy is not used up");
   assert.equal(codeForError(Object.assign(new Error("Used."), { code: "app_budget_exhausted" })), "app_budget");

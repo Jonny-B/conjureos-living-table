@@ -387,8 +387,8 @@ test("the menu is told when saves come in late, so Continue does not stay off", 
 
 // ---- "don't allow", said in ConjureOS's words ------------------------------------------------------------------------------------------
 
-const BLOCKED = 'You chose "Don\'t allow" for sending who you are to games.example. To change that, open Settings, Apps, App permissions.';
-const UNANSWERED = "Sending who you are to games.example wasn't allowed: the question wasn't answered. It is asked again next time.";
+const BLOCKED = 'You chose "Don\'t allow" for sending who you are to https://abcdefghij.supabase.co. To change that, open Settings, Apps, App permissions.';
+const UNANSWERED = "Sending who you are to https://abcdefghij.supabase.co wasn't allowed: the question wasn't answered. It is asked again next time.";
 
 test("a save call ConjureOS refused is told apart from an outage, and ConjureOS's reason comes through", async () => {
   const codeOf = async (code: string, message: string): Promise<LtSaveError> => {
@@ -420,7 +420,7 @@ test("don't allow: the line says the saves are on this device only, why, and whe
   await s.flush();
   const line = statusText(s.status());
   assert.match(line, /this device only, and is lost if another account opens the game here/i);
-  assert.ok(line.includes(BLOCKED), line);
+  assert.ok(line.endsWith('You chose "Don\'t allow" for sending who you are to the save server. To change that, open Settings, Apps, App permissions.'), line);
   assert.doesNotMatch(line, /could not reach/i);
   // Changed in Settings: the next sync goes through and the line follows.
   world.refuse = null;

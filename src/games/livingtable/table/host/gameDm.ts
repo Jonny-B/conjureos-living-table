@@ -81,6 +81,7 @@ export type DmErrorCode =
   | "cancelled"
   | "busy"
   | "repair_limit"
+  | "offline"
   | "upstream_error";
 
 /** An error dmCore's failFor can read: it looks for `code`. */
@@ -100,6 +101,16 @@ export class DmCallError extends Error {
  * the hosted adapter ("You're out of credits ...") and the shim ("ai timeout").
  */
 export function codeForError(e: unknown): DmErrorCode {
+  const code = hostCode(e);
+  // Nothing more telling was said, and there is no connection: that is why.
+  const away = typeof navigator !== "undefined" && navigator.onLine === false;
+  return (code === "upstream_error" || code === "timeout") && (away || /failed to fetch|networkerror|network request failed|load failed/.test(wordsOf(e))) ? "offline" : code;
+}
+
+const wordsOf = (e: unknown): string =>
+  (e instanceof Error ? e.message : e && typeof e === "object" && typeof (e as { message?: unknown }).message === "string" ? (e as { message: string }).message : String(e ?? "")).toLowerCase();
+
+function hostCode(e: unknown): DmErrorCode {
   if (e && typeof e === "object" && typeof (e as { code?: unknown }).code === "string") {
     const c = (e as { code: string }).code;
     if (isCode(c)) return c;
@@ -107,7 +118,7 @@ export function codeForError(e: unknown): DmErrorCode {
     if (c === "app_budget_busy") return "rate_limited";
     if (c === "app_budget_exhausted") return "app_budget";
   }
-  const msg = (e instanceof Error ? e.message : e && typeof e === "object" && typeof (e as { message?: unknown }).message === "string" ? (e as { message: string }).message : String(e ?? "")).toLowerCase();
+  const msg = wordsOf(e);
   if (/does not have .*permission|not granted|permission|did not allow/.test(msg)) return "not_granted";
   if (/out of credits|out_of_credits|limit reached/.test(msg)) return "out_of_credits";
   if (/budget/.test(msg)) return "app_budget";
@@ -117,7 +128,7 @@ export function codeForError(e: unknown): DmErrorCode {
   return "upstream_error";
 }
 
-const CODES: readonly string[] = ["not_granted", "rate_limited", "out_of_credits", "app_budget", "not_foreground", "timeout", "cancelled", "busy", "repair_limit", "upstream_error"];
+const CODES: readonly string[] = ["not_granted", "rate_limited", "out_of_credits", "app_budget", "not_foreground", "timeout", "cancelled", "busy", "repair_limit", "offline", "upstream_error"];
 function isCode(c: string): c is DmErrorCode {
   return CODES.includes(c);
 }

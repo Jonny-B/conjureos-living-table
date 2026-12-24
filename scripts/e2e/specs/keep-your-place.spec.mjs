@@ -373,6 +373,7 @@ export const specs = [
       const line = g.page.locator(".lt-app-save");
       await g.page.waitForFunction(() => /in your ConjureOS files/.test(document.querySelector(".lt-app-save")?.textContent ?? ""), null, { timeout: T });
       assert.match(await line.innerText(), /^Your game saves on this device and in your ConjureOS files, not to your account\. You chose "Don't allow"/);
+      assert.match(await line.innerText(), /sending who you are to the save server\. To change that/, "no address a player cannot read");
       const cut = await line.evaluate((e) => [e.scrollWidth - e.clientWidth, e.scrollHeight - e.clientHeight, Math.ceil(e.getBoundingClientRect().bottom) - innerHeight]);
       assert.ok(cut.every((x) => x <= 0), `the line is cut: ${cut.join(", ")}`);
       for (let i = 0; i < 50 && g.platform.files.size === 0; i++) await g.page.waitForTimeout(100);
@@ -384,6 +385,62 @@ export const specs = [
       await d.continueGame();
       await d.settle();
       assert.ok(await d.heroRect());
+    },
+  },
+
+  {
+    name: "going on with a game: what was loaded is said beside the panel, and on a phone nothing lies over the hero's name and hit points",
+    async run({ newGame, assert }) {
+      for (const [width, height] of [[1280, 800], [390, 844], [320, 568]]) {
+        const phone = width < 900;
+        const g = await newGame({ server: WITH_SERVER, script: dm(), viewport: { width, height }, ...(phone ? { hasTouch: true, isMobile: true } : {}) });
+        const d = g.driver;
+        await d.ready();
+        await d.quickStart();
+        await d.dismissDialogue();
+        await d.settle();
+        await waitSaved(g);
+        await g.page.reload({ waitUntil: "load" });
+        await d.ready();
+        // Every note that shows while the game comes back, and whether it lies over the panel.
+        await g.page.evaluate(() => {
+          window.__notes = {};
+          setInterval(() => {
+            const panel = document.querySelector(".lto-hud-panel")?.getBoundingClientRect();
+            for (const n of document.querySelectorAll("[data-hud-notice]")) {
+              const r = n.getBoundingClientRect();
+              window.__notes[n.dataset.text] = !!panel && r.height > 0 && r.top < panel.bottom && r.bottom > panel.top;
+            }
+          }, 30);
+        });
+        await d.continueGame();
+        await d.settle();
+        await g.page.waitForTimeout(600);
+        await g.screenshot(`went-on-${width}`);
+        const notes = Object.entries(await g.page.evaluate(() => window.__notes));
+        assert.deepEqual(notes.filter(([, over]) => over), [], `${width}`);
+        assert.equal(notes.some(([text]) => text.startsWith("Loaded: ")), !phone, `${width}: ${JSON.stringify(notes)}`);
+        await g.close();
+      }
+    },
+  },
+
+  {
+    name: "a question asked without a connection says that is why nothing came, and it can be asked when the connection is back",
+    async run({ newGame, assert }) {
+      const g = await playing(newGame, { script: [{ match: /./, reply: { error: { message: "ai.complete failed" } } }] });
+      const d = g.driver;
+      await g.page.context().setOffline(true);
+      await d.ask("I listen at the wall.");
+      await g.platform.waitForCalls(1);
+      await d.settle();
+      assert.match(await logText(g), /The DM could not be reached, so nothing changed\. You seem to be offline/);
+      await g.page.context().setOffline(false);
+      g.platform.script(dm());
+      await d.dismissDialogue();
+      await d.ask("I listen at the wall.");
+      await d.settle();
+      assert.equal(g.platform.calls.length, 2);
     },
   },
 
