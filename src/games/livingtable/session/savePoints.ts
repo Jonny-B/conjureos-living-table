@@ -104,28 +104,47 @@ const byNewest = (a: SavePoint, b: SavePoint): number => Date.parse(b.savedAt) -
 /** The label of a running game that another one took the place of. */
 export const SET_ASIDE_LABEL = "Where you were before";
 
+/** A place kept by setAside, not one the player or the story saved. */
+export const isSetAside = (s: SavePoint): boolean => s.kind === "manual" && s.label === SET_ASIDE_LABEL;
+
 /** The game a save is of (PlayState.gameId), or null in one from before that was kept. */
 export const gameIdOf = (s: SavePoint): string | null => gameOf(s.data).id;
 
-/** Which game a payload is of, and whether its hero is down: the two things read from a payload here, and only to decide what setAside keeps. */
-function gameOf(data: unknown): { id: string | null; down: boolean } {
-  const d = (typeof data === "object" && data !== null ? data : {}) as { gameId?: unknown; hero?: { downed?: unknown; stable?: unknown; dead?: unknown } | null };
-  return { id: typeof d.gameId === "string" ? d.gameId : null, down: d.hero?.downed === true || d.hero?.stable === true || d.hero?.dead === true };
+/** Which game a payload is of, whether its hero is down, and what its Log says: all that is read from a payload here, and only to decide what setAside keeps. */
+function gameOf(data: unknown): { id: string | null; down: boolean; log: unknown[] } {
+  const d = (typeof data === "object" && data !== null ? data : {}) as { gameId?: unknown; hero?: { downed?: unknown; stable?: unknown; dead?: unknown } | null; log?: unknown };
+  return {
+    id: typeof d.gameId === "string" ? d.gameId : null,
+    down: d.hero?.downed === true || d.hero?.stable === true || d.hero?.dead === true,
+    log: Array.isArray(d.log) ? d.log.map((l: { text?: unknown } | null) => l?.text) : [],
+  };
+}
+
+/** How many of a Log's last lines say which place it is. */
+const LOG_TAIL = 8;
+/**
+ * Whether `s` is the game of `cur` played on from that very place: made later, with the last lines of `cur`'s Log in its own. A later save alone
+ * says nothing, it can be of another try at the same game (an older save gone back to, or play on another device).
+ */
+function playedOnFrom(s: SavePoint, cur: SavePoint): boolean {
+  const [there, here] = [gameOf(s.data), gameOf(cur.data)];
+  if (here.id === null || there.id !== here.id || Date.parse(s.savedAt) < Date.parse(cur.savedAt)) return false;
+  const tail = here.log.slice(-LOG_TAIL);
+  return tail.length === 0 || there.log.some((_, i) => tail.every((line, j) => there.log[i + j] === line));
 }
 
 /**
  * Another game (a new one, an older save gone back to, one from another device) takes the place of the running game `cur`: take `cur` out of
  * the list, and keep it as a "manual" save, so nobody loses where they were. Not kept: a game whose hero is down (its last save is what they
- * go back to), and one the list already has a save of that is as new. An earlier one of the same game set aside is replaced, so going back
- * and forth in one game cannot push the other games' saves out.
+ * go back to), and a place the list has a save of that was played on from there. An earlier one of the same game set aside is replaced, so
+ * going back and forth in one game cannot push the other games' saves out.
  */
 export function setAside<T>(saves: readonly SavePoint<T>[], cur: SavePoint<T>): SavePoint<T>[] {
   const rest = saves.filter((s) => s.id !== cur.id);
   const game = gameOf(cur.data);
-  const same = (s: SavePoint<T>): boolean => game.id !== null && s.kind !== "current" && gameOf(s.data).id === game.id;
-  if (game.down || rest.some((s) => same(s) && Date.parse(s.savedAt) >= Date.parse(cur.savedAt))) return rest;
+  if (game.down || rest.some((s) => s.kind !== "current" && playedOnFrom(s, cur))) return rest;
   const kept: SavePoint<T> = { ...cur, id: `manual-${cur.id}`, kind: "manual", label: SET_ASIDE_LABEL };
-  return trimPerKind([...rest.filter((s) => s.id !== kept.id && !(same(s) && s.kind === "manual" && s.label === SET_ASIDE_LABEL)), kept].sort(byNewest));
+  return trimPerKind([...rest.filter((s) => s.id !== kept.id && !(isSetAside(s) && game.id !== null && gameIdOf(s) === game.id)), kept].sort(byNewest));
 }
 
 /** The newest save, optionally only among the given kinds. The list is newest first, so this is the first match. */

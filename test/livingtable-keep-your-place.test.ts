@@ -19,10 +19,12 @@ import { SAVE_MAX_BYTES, SAVES_KEEP, SET_ASIDE_LABEL, addSave, makeSavePoint, pa
 import { adventureById, adventureHero, bindAdventures, unbindAdventures } from "../src/games/livingtable/table/adventureCatalog";
 import { newAdventurePlay } from "../src/games/livingtable/table/adventureRun";
 import { bindCatalog, unbindCatalog } from "../src/games/livingtable/table/catalog";
+import { installKeepPlace } from "../src/games/livingtable/table/flows/keepPlace";
 import { createGameHost } from "../src/games/livingtable/table/host/gameHost";
 import { CURRENT_KEY, MESSAGES, SYNCED_SAVES_SCOPE, createGameStorage, statusText, type GameStorage, type GameStorageOptions, type KeyValueStore, type SaveServer } from "../src/games/livingtable/table/host/gameStorage";
 import { createSaveBook, fromSnapshot, pendingReplyOf, toSnapshot, type PlaySnapshot } from "../src/games/livingtable/table/snapshot";
 import type { PlayState } from "../src/games/livingtable/table/state";
+import type { TableCtx } from "../src/games/livingtable/table/tableCtx";
 
 function memStore(): KeyValueStore & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -115,6 +117,71 @@ test("another game takes the running game's place: it is set aside, once per gam
   (lost.hero as { downed?: boolean }).downed = true;
   const list = setAside(book.list() as SavePoint<PlaySnapshot>[], { ...makeSavePoint("current", "", lost), id: "x" });
   assert.equal(list.some((s) => lastWords(s) === "you fall"), false);
+});
+
+/** The window's own keeping of the place, on a book of saves: `play` stands in for the scene on the board, `free` for a frame with the table free. */
+function tableOn(storage: GameStorage) {
+  const session = { play: null as PlayState | null, atStart: false, kept: null, saves: createSaveBook(storage.saves) };
+  const tc = { session, st: () => session.play, busy: false, dmCtl: null, pendingTell: [], walkQueue: [], onArrive: null, host: { storage } } as unknown as TableCtx;
+  installKeepPlace(tc);
+  let frame = 0;
+  const free = (): void => tc.keepPlace((frame += 10_000));
+  return {
+    book: session.saves,
+    free,
+    begin(p: PlayState): void {
+      session.play = p;
+      free();
+    },
+    says(words: string): void {
+      session.play!.log.push({ text: words, tone: "plain" });
+      tc.placeChanged();
+      free();
+    },
+    /** What loadSave (flows/turns.ts) does with a save. */
+    load(id: string): void {
+      const save = session.saves.find(id)!;
+      session.play = fromSnapshot(save.data)!;
+      if (save.kind !== "current") session.play.log.push({ text: `Loaded: ${save.label}`, tone: "plain" });
+      tc.placeLoaded(session.play, save);
+      free();
+    },
+    play: () => session.play!,
+  };
+}
+const words = (book: { list(): readonly SavePoint<PlaySnapshot>[] }): string => book.list().flatMap((s) => s.data.log.map((l) => l.text)).join(" | ");
+
+test("looking through older saves one after the other does not cost the player the place they came from", async () => {
+  const w = tableOn(device(null));
+  w.begin(game());
+  w.book.add(w.play(), "checkpoint", "start of the adventure");
+  w.says("the first rat");
+  w.book.add(w.play(), "rest", "");
+  w.says("the long way down");
+  const [rest, start] = ["rest", "checkpoint"].map((k) => w.book.list().find((s) => s.kind === k)!.id);
+  w.load(rest);
+  w.load(start);
+  w.load(rest);
+  assert.equal(lastWords(w.book.list()[0] as SavePoint<PlaySnapshot>), "the long way down", "nothing was done in them, so it is still the running game");
+  // The first thing that happens in the loaded one sets it aside.
+  w.says("another way");
+  assert.deepEqual(w.book.list().map((s) => [s.kind, s.label]).slice(0, 2), [["current", ""], ["manual", SET_ASIDE_LABEL]]);
+  assert.match(words(w.book), /the long way down/);
+});
+
+test("a rest, a new place or a new game straight after an older save was loaded does not count as a save of the place left", () => {
+  for (const next of ["rest", "checkpoint", "manual"] as const) {
+    const w = tableOn(device(null));
+    w.begin(game());
+    w.book.add(w.play(), "checkpoint", "start of the adventure");
+    w.says("the first rat");
+    w.says("the long way down");
+    w.load(w.book.list().find((s) => s.kind === "checkpoint")!.id);
+    w.book.add(w.play(), next, next === "manual" ? "before a new game" : "");
+    if (next === "manual") w.begin(game());
+    w.says("and on");
+    assert.match(words(w.book), /the long way down/, next);
+  }
 });
 
 test("a game just saved by New game is not set aside a second time", () => {
@@ -296,6 +363,35 @@ test("two devices, one game: the newest wins and the other place is one save, no
   assert.equal(lastWords(world.rows.get(CURRENT_KEY)!.payload as SavePoint<PlaySnapshot>), "desk 4");
   const aside = [...world.rows.values()].filter((r) => r.key.startsWith("s:")).map((r) => lastWords(r.payload as SavePoint<PlaySnapshot>));
   assert.deepEqual(aside, ["phone 4"]);
+});
+
+test("two devices, one game: play without a connection is kept when the other device went on from an older turn and rested", async () => {
+  const world = account();
+  const store = memStore();
+  const phone = device(world.server, { store });
+  await phone.ready();
+  const p = game();
+  const id = createSaveBook(phone.saves).keep(later(p, "turn 5"), null);
+  await phone.flush();
+  world.down = true;
+  createSaveBook(phone.saves).keep(later(p, "turn 30, on the train"), id);
+  await phone.flush();
+  phone.dispose();
+  world.down = false;
+  await new Promise((r) => setTimeout(r, 5));
+  const desk = device(world.server);
+  await desk.ready();
+  const book = createSaveBook(desk.saves);
+  const q = fromSnapshot(book.list()[0].data)!;
+  const on = book.keep(later(q, "turn 6, at the desk"), book.list()[0].id);
+  book.add(q, "rest", "");
+  book.keep(later(q, "turn 7, at the desk"), on);
+  await desk.flush();
+  const back = device(world.server, { store });
+  await back.ready();
+  assert.equal(lastWords(kept(back)[0]), "turn 7, at the desk", "the newest is the running game");
+  assert.ok(kept(back).some((s) => lastWords(s) === "turn 30, on the train"), kept(back).map(lastWords).join(" | "));
+  assert.ok([...world.rows.values()].some((r) => JSON.stringify(r.payload).includes("turn 30, on the train")), "and it is in the account now");
 });
 
 test("a device that goes on from what the other left does not set that aside", async () => {

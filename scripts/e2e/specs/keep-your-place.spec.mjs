@@ -5,6 +5,7 @@
 //   an answer      closed while the DM is thinking, the question is there to be asked again; closed while the answer is still playing out, the
 //                  answer (it was paid for) plays, and nothing is asked a second time
 //   another game   New game over a running one leaves the running one among the saves
+//   older saves    looking through them, one after the other, leaves the running game where it was
 //   two windows    two windows of the game do not lose each other's
 
 const WITH_SERVER = { art: true };
@@ -45,6 +46,23 @@ async function walk(g) {
   }
   throw new Error("the hero did not walk");
 }
+
+/** Load the first save in the Saves tab whose label fits, as a tap does. */
+async function load(g, re) {
+  const row = (await g.driver.saves()).find((r) => re.test(r.label));
+  if (!row) throw new Error(`no save ${re}`);
+  await g.driver.openMenu("saves");
+  await g.page.locator(`[data-save-row="${row.id}"] button`).first().click();
+  await g.driver.settle();
+  await g.driver.dismissDialogue();
+}
+const turn = async (g, text) => {
+  await g.driver.ask(text);
+  await g.driver.dismissDialogue();
+  await g.driver.settle();
+};
+/** What the player asked, as the Log has it. */
+const asked = async (g) => ((await logText(g)).match(/You: [^.]+\./g) ?? []).map((l) => l.slice(5));
 
 export const specs = [
   {
@@ -142,6 +160,28 @@ export const specs = [
       await g.page.locator(`[data-save-row="${mine.id}"] button`).first().click();
       await d.settle();
       assert.deepEqual(await d.heroRect(), at);
+    },
+  },
+
+  {
+    name: "looking at two older saves, one after the other, and closing the game: Continue is where the player was",
+    async run({ newGame, assert }) {
+      const g = await playing(newGame);
+      const d = g.driver;
+      await d.rest();
+      await d.settle();
+      await d.dismissDialogue();
+      await turn(g, "I listen at the wall.");
+      await load(g, /Long rest/);
+      await load(g, /start of the adventure/);
+      assert.deepEqual(await asked(g), [], "the start of the adventure is on the table");
+      // Longer than the look over the scene that finds a change nothing announced.
+      await g.page.waitForTimeout(3500);
+      await g.page.reload({ waitUntil: "load" });
+      await d.ready();
+      await d.continueGame();
+      await d.settle();
+      assert.deepEqual(await asked(g), ["I listen at the wall."]);
     },
   },
 

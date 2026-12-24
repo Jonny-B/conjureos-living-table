@@ -68,9 +68,12 @@ export function installKeepPlace(tc: TableCtx): void {
     tc.host.storage.saveNow?.();
   }
 
-  /** A save was put back as `p`. The running game goes on in its own place; any other save starts a new one beside it. */
+  /**
+   * A save was put back as `p`. The running game goes on in its own place. Any other save takes that place only once something has changed in
+   * it: looking through older saves one after the other must not cost the player the place they came from.
+   */
   function placeLoaded(p: PlayState, save: { id: string; kind: string }): void {
-    tc.session.kept = save.kind === "current" ? { play: p, id: save.id, text: JSON.stringify(toSnapshot(p)) } : null;
+    tc.session.kept = { play: p, id: save.kind === "current" ? save.id : "", text: JSON.stringify(toSnapshot(p)) };
     changed = true;
   }
 
