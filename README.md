@@ -5,8 +5,7 @@ top-down pixel-art grid, and the dice are real, rolled by a rules engine built
 on the SRD 5.1, never by the model.
 
 It is its own ConjureOS app, installed and started on its own. Conjure Games
-(the games hub) lists it through the `conjureGamesEntry` action it declares and
-opens it in its own window.
+(the games hub) does not list it.
 
 ## Working on it
 

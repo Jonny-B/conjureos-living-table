@@ -51,7 +51,8 @@ export type CompleteInput = string | { role: "user" | "assistant"; content: stri
 
 export type WriteAdventureResult =
   | { ok: true; adventure: Adventure; markdown: string; repairs: number; warnings: string[] }
-  | { ok: false; errors: string[]; markdown?: string };
+  /** `checked`: it was written, and `errors` is what the checks found in it. */
+  | { ok: false; errors: string[]; markdown?: string; checked?: true };
 
 /**
  * Plain words for the button that starts the AI writer. Neutral on purpose: no
@@ -306,7 +307,7 @@ export async function writeAdventure(
     }
     if (repairs >= maxRepairs) {
       progress("The adventure did not pass the checks");
-      return { ok: false, errors: checked.problems, markdown };
+      return { ok: false, errors: checked.problems, markdown, checked: true };
     }
     repairs += 1;
     input = [

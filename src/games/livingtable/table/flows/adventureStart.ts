@@ -162,7 +162,10 @@ export function installAdventureStart(tc: TableCtx): void {
     }
     if (!result.ok) {
       now?.setWriting(null);
-      now?.setProblems([...result.errors.slice(0, PROBLEMS_SHOWN - 1), mendable ? DRAFT_KEPT : "Nothing was kept. You can try again, or change the idea."]);
+      // What a check found is in the file's own terms ("locations.home.spawns.x.creature"): for whoever writes adventures, not for a player.
+      const failedChecks = result.checked === true && !roomsShown(tc.host.env);
+      const why = failedChecks ? ["What the AI wrote does not fit together, so it cannot be played."] : result.errors.slice(0, PROBLEMS_SHOWN - 1);
+      now?.setProblems([...why, mendable ? DRAFT_KEPT : "Nothing was kept. You can try again, or change the idea."]);
       return;
     }
     const entry = registerAiAdventure(withOwnId(result.markdown));

@@ -145,6 +145,7 @@ test("maxRepairs is honoured, including zero", async () => {
   const none = fake([broken]);
   const r0 = await writeAdventure(none.complete, req, ctx, { maxRepairs: 0 });
   assert.equal(r0.ok, false);
+  assert.equal(!r0.ok && r0.checked, true, "written, and refused by the checks");
   assert.equal(none.inputs.length, 1);
 
   const five = fake([broken]);
@@ -165,6 +166,7 @@ test("an empty premise is refused without calling the writer; an empty or thrown
 
   const thrown = await writeAdventure(fake([new Error("network down")]).complete, req, ctx);
   assert.equal(thrown.ok, false);
+  assert.equal(!thrown.ok && thrown.checked, undefined, "a call that failed says so in its own words");
   if (!thrown.ok) assert.match(thrown.errors[0], /network down/);
 });
 
