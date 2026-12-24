@@ -5,7 +5,8 @@
 //   an answer      closed while the DM is thinking, the question is there to be asked again; closed while the answer is still playing out, the
 //                  answer (it was paid for) plays, and nothing is asked a second time
 //   another game   New game over a running one leaves the running one among the saves
-//   older saves    looking through them, one after the other, leaves the running game where it was
+//   older saves    looking through them, one after the other, leaves the running game where it was; "Load last save" after a fall goes to the save
+//                  the player chose, not into the fight they had left for it
 //   two windows    two windows of the game do not lose each other's
 
 const WITH_SERVER = { art: true };
@@ -182,6 +183,40 @@ export const specs = [
       await d.continueGame();
       await d.settle();
       assert.deepEqual(await asked(g), ["I listen at the wall."]);
+    },
+  },
+
+  {
+    name: "gone back to a rest from a fight that went badly, and fallen again: Load last save is the rest",
+    async run({ newGame, assert }) {
+      const g = await playing(newGame);
+      const d = g.driver;
+      await d.rest();
+      await d.settle();
+      await d.dismissDialogue();
+      await turn(g, "The first try.");
+      await load(g, /Long rest/);
+      await turn(g, "The second try.");
+      // The hero falls: as a lost fight leaves it in the running game.
+      await g.page.evaluate(() => {
+        const key = "livingtable:table:v1:saves:saves";
+        const env = JSON.parse(localStorage.getItem(key));
+        const saves = JSON.parse(env.text);
+        const cur = saves.find((s) => s.kind === "current");
+        cur.data.hero.currentHp = 0;
+        cur.data.hero.dead = true;
+        env.text = JSON.stringify(saves);
+        localStorage.setItem(key, JSON.stringify(env));
+      });
+      g.platform.saves.delete("current");
+      await g.page.goto(g.page.url());
+      await d.ready();
+      await d.continueGame();
+      await d.settle();
+      await d.dismissDialogue();
+      await g.page.getByRole("button", { name: /Load last save/ }).first().click();
+      await d.settle();
+      assert.deepEqual(await asked(g), [], "the rest was before both tries");
     },
   },
 

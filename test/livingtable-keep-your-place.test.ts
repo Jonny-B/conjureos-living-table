@@ -95,6 +95,17 @@ test("the running game is one save, rewritten, newest, and never what 'Load last
   assert.match(saveLabel(book.list()[0]), /^Where you left off/);
 });
 
+test("'Load last save' after a fall goes to the rest the player had gone back to, not into the fight they had left for it", () => {
+  const book = createSaveBook(device(null).saves);
+  const p = game();
+  book.add(p, "rest", "");
+  book.keep(later(p, "a fight that goes badly"), null);
+  const again = fromSnapshot(book.list().find((s) => s.kind === "rest")!.data)!;
+  book.keep(later(again, "the fight, tried again"), "");
+  assert.ok(book.list().some((s) => s.label === SET_ASIDE_LABEL), "the first try is kept");
+  assert.equal(book.find("last")?.kind, "rest");
+});
+
 test("another game takes the running game's place: it is set aside, once per game, and a hero who is down is not", () => {
   const book = createSaveBook(device(null).saves);
   const first = game();

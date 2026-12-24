@@ -20,7 +20,7 @@ import { refreshRetiredNames } from "../characters/creation";
 import { type ArchetypeId } from "../characters/equipmentTypes";
 import type { CombatRound } from "../menu/combatRound";
 import { bodyFor, carriedBy, type BodyState, type CarriedItem } from "../rules/corpses";
-import { SAVE_MAX_BYTES, addSave, latestSave, makeSavePoint, parseSaves, serializeSaves, setAside, type SaveKind, type SavePoint } from "../session/savePoints";
+import { SAVE_MAX_BYTES, addSave, isSetAside, latestSave, makeSavePoint, parseSaves, serializeSaves, setAside, type SaveKind, type SavePoint } from "../session/savePoints";
 import { locationOf, progressMatches, sceneOf, type AdventureProgress } from "../adventures/types";
 import type { TileId } from "../world/cell";
 import { CELL_HEIGHT, CELL_WIDTH } from "../world/coordinates";
@@ -346,7 +346,7 @@ export interface SaveBook {
    * game that has not been. Another game found in that place (or this one, played on from somewhere else) is set aside, not lost. Returns the new id.
    */
   keep(data: PlaySnapshot, last: string | null): string;
-  /** A save by id, or for "last" the newest one that is not the running game itself. */
+  /** A save by id, or for "last" the newest one that was saved: not the running game itself, and not one it took the place of (a hero who fell would be put back in the fight they had left). */
   find(id: string): SavedGame | undefined;
 }
 
@@ -408,7 +408,7 @@ export function createSaveBook(store: TableStorage["saves"]): SaveBook {
       if (there) list = there.id === last ? list.filter((s) => s !== there) : setAside(list, there);
       return put(list, "current", "", data);
     },
-    find: (id) => (id === "last" ? latestSave(saves, ["rest", "checkpoint", "manual"]) : saves.find((s) => s.id === id)),
+    find: (id) => (id === "last" ? latestSave(saves.filter((s) => !isSetAside(s)), ["rest", "checkpoint", "manual"]) : saves.find((s) => s.id === id)),
   };
 }
 
