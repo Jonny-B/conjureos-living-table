@@ -9,7 +9,7 @@
 import { readDmReply, validationContextFor, type DmAsk, type DmOption, type DmReply } from "../dmCore";
 import { dmViewFor } from "../dmScene";
 import { heroDown, type PlayState } from "../state";
-import { pendingReplyOf, toSnapshot, type PlaySnapshot } from "../snapshot";
+import { cutOffIn, pendingReplyOf, toSnapshot, type PlaySnapshot } from "../snapshot";
 import type { TableCtx } from "../tableCtx";
 
 /** How often the scene is looked over for a change nothing announced (ms). */
@@ -22,6 +22,7 @@ export function askedSnapshot(p: PlayState, ask: DmAsk, options: readonly DmOpti
   const again: DmOption[] = ask.kind === "freehand" ? [{ label: "Ask that again", say: ask.text, ...(ask.npc ? { npc: { ...ask.npc } } : {}) }] : [];
   const data = toSnapshot(p);
   data.log.push({ text: ASK_CUT_OFF, tone: "plain" });
+  data.cutOff = true;
   data.options = [...again, ...options.filter((o) => o.say !== again[0]?.say).map((o) => ({ ...o }))].slice(0, 4);
   return data;
 }
@@ -70,10 +71,12 @@ export function installKeepPlace(tc: TableCtx): void {
 
   /**
    * A save was put back as `p`. The running game goes on in its own place. Any other save takes that place only once something has changed in
-   * it: looking through older saves one after the other must not cost the player the place they came from.
+   * it: looking through older saves one after the other must not cost the player the place they came from. A running game that says a question was
+   * cut off is written again without that, so it is said once and not at every visit.
    */
-  function placeLoaded(p: PlayState, save: { id: string; kind: string }): void {
-    tc.session.kept = { play: p, id: save.kind === "current" ? save.id : "", text: JSON.stringify(toSnapshot(p)) };
+  function placeLoaded(p: PlayState, save: { id: string; kind: string; data?: unknown }): void {
+    const running = save.kind === "current";
+    tc.session.kept = { play: p, id: running ? save.id : "", text: running && cutOffIn(save.data) ? "" : JSON.stringify(toSnapshot(p)) };
     changed = true;
   }
 

@@ -19,10 +19,10 @@ import { SAVE_MAX_BYTES, SAVES_KEEP, SET_ASIDE_LABEL, addSave, makeSavePoint, pa
 import { adventureById, adventureHero, bindAdventures, unbindAdventures } from "../src/games/livingtable/table/adventureCatalog";
 import { newAdventurePlay } from "../src/games/livingtable/table/adventureRun";
 import { bindCatalog, unbindCatalog } from "../src/games/livingtable/table/catalog";
-import { installKeepPlace } from "../src/games/livingtable/table/flows/keepPlace";
+import { ASK_CUT_OFF, askedSnapshot, installKeepPlace } from "../src/games/livingtable/table/flows/keepPlace";
 import { createGameHost } from "../src/games/livingtable/table/host/gameHost";
 import { CURRENT_KEY, MESSAGES, SYNCED_SAVES_SCOPE, createGameStorage, statusText, type GameStorage, type GameStorageOptions, type KeyValueStore, type SaveServer } from "../src/games/livingtable/table/host/gameStorage";
-import { createSaveBook, fromSnapshot, pendingReplyOf, toSnapshot, type PlaySnapshot } from "../src/games/livingtable/table/snapshot";
+import { createSaveBook, cutOffIn, fromSnapshot, pendingReplyOf, toSnapshot, type PlaySnapshot } from "../src/games/livingtable/table/snapshot";
 import type { PlayState } from "../src/games/livingtable/table/state";
 import type { TableCtx } from "../src/games/livingtable/table/tableCtx";
 
@@ -273,6 +273,23 @@ test("the suggested moves come back with the game, and so does an answer that wa
   // Older saves have no moves, and rubbish in their place does not stop a save from opening.
   assert.deepEqual(fromSnapshot({ ...snap, options: undefined })?.options, []);
   assert.deepEqual(fromSnapshot({ ...snap, options: [{ label: 3 }, null, "x"] })?.options, []);
+});
+
+test("a question that was cut off is told of once: the running game is written again without it, an older save is left as it is", () => {
+  const p = game();
+  const asked = askedSnapshot(p, { kind: "freehand", text: "I listen." }, []);
+  assert.equal(cutOffIn(asked), true);
+  assert.equal(cutOffIn(toSnapshot(fromSnapshot(asked)!)), false, "it is the save's, not a part of the scene");
+  const w = tableOn(device(null));
+  const running = w.book.keep(asked, null);
+  w.load(running);
+  assert.deepEqual(w.book.list().map((s) => [s.kind, cutOffIn(s.data), lastWords(s as SavePoint<PlaySnapshot>)]), [["current", false, ASK_CUT_OFF]]);
+  assert.equal(fromSnapshot(w.book.list()[0].data)!.options[0]?.label, "Ask that again");
+  // The same place, set aside when another game began: looking at it is not going on with it.
+  w.book.keep(asked, w.book.list()[0].id);
+  w.begin(game());
+  w.load(w.book.list().find((s) => s.label === SET_ASIDE_LABEL)!.id);
+  assert.deepEqual(w.book.list().map((s) => [s.kind, cutOffIn(s.data)]), [["current", false], ["manual", true]]);
 });
 
 test("one running game is kept, and it does not push the other kinds out", () => {

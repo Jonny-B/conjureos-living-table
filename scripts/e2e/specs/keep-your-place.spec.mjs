@@ -124,6 +124,29 @@ export const specs = [
   },
 
   {
+    name: "that a question was cut off is said once: closing the game again without playing does not bring the line back, and the question is still there",
+    async run({ newGame, assert }) {
+      const g = await playing(newGame, { script: dm({ hold: true }) });
+      const d = g.driver;
+      await d.ask("I listen at the wall.");
+      await g.platform.waitForCalls(1);
+      for (const visit of [1, 2]) {
+        await g.page.reload({ waitUntil: "load" });
+        await d.ready();
+        await d.continueGame();
+        await d.settle();
+        const said = (await d.dialogue())?.text ?? "";
+        if (visit === 1) assert.match(said, /closed before the DM answered/i);
+        else assert.doesNotMatch(said, /closed before the DM answered/i);
+        await d.dismissDialogue();
+        assert.match((await scene(g)).options.join(" | "), /Ask that again/);
+        await waitSaved(g);
+      }
+      assert.match(await logText(g), /closed before the DM answered/i, "the Log has it");
+    },
+  },
+
+  {
     name: "the window is closed while the answer is still playing out: the answer was paid for, so it plays when the player is back, and is not asked for again",
     async run({ newGame, assert }) {
       const check = { skill: "Perception", dc: 5, why: "the wall is thick", success: { narration: "Three rats, by the sound.", effects: [] }, failure: { narration: "Only the wind, you think.", effects: [] } };
@@ -139,6 +162,28 @@ export const specs = [
       await tapToRoll(g);
       assert.equal(g.platform.calls.length, 1, "the answer in the save is played: the DM is not asked again");
       assert.match(await d.text(), /You put an ear to the stone/);
+    },
+  },
+
+  {
+    name: "New game in the middle of an answer: the game left keeps the whole answer, which plays when the player goes back to it",
+    async run({ newGame, assert }) {
+      const check = { skill: "Perception", dc: 5, why: "the wall is thick", success: { narration: "Three rats, by the sound.", effects: [] }, failure: { narration: "Only the wind, you think.", effects: [] } };
+      const g = await playing(newGame, { script: dm({ reply: reply({ narration: "You put an ear to the stone.", options: undefined, check }) }) });
+      const d = g.driver;
+      await d.setSetting("rollMyself", "true");
+      await d.ask("I listen at the wall.");
+      await tapToRoll(g);
+      await g.page.locator(".lt-app-menu").click();
+      await d.quickStart();
+      await d.dismissDialogue();
+      await d.settle();
+      const rows = (await d.saves()).filter((r) => /before/i.test(r.label));
+      assert.equal(rows.length, 1, rows.map((r) => r.label).join(" | "));
+      await d.openMenu("saves");
+      await g.page.locator(`[data-save-row="${rows[0].id}"] button`).first().click();
+      await tapToRoll(g);
+      assert.equal(g.platform.calls.length, 1, "the answer that was paid for is played: the DM is not asked again");
     },
   },
 

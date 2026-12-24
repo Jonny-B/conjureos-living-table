@@ -5,7 +5,7 @@ import { longRest } from "../../characters/health";
 import { saveLabel } from "../../session/savePoints";
 import { endTurn, isPlayersTurn } from "../../menu/combatRound";
 import { DM_RECENT_KEEP, awakeHostiles, heroDown, newPlay } from "../state";
-import { fromSnapshot } from "../snapshot";
+import { cutOffIn, fromSnapshot } from "../snapshot";
 import { benchAdventures } from "../adventureCatalog";
 import { restRefusal, stealthy } from "../fightRules";
 import { advApply, adventureOf } from "../adventureRun";
@@ -84,7 +84,7 @@ export function installTurns(tc: TableCtx): void {
     const answer = tc.answerIn(restored, save.data);
     if (answer) void tc.playKeptAnswer(restored, answer);
     // Closed while the DM was thinking: say so. The question is still among the moves.
-    else if (restored.log[restored.log.length - 1]?.text === ASK_CUT_OFF) tc.refuse(ASK_CUT_OFF);
+    else if (cutOffIn(save.data)) tc.refuse(ASK_CUT_OFF);
     // A save made in the middle of a fight puts the fight back: whoever's turn it was plays on from there.
     else if (restored.round) void tc.runHostiles();
     // One made as the hero arrived among something awake and hostile: its fight had not begun yet.

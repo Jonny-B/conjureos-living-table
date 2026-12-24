@@ -208,7 +208,7 @@ export interface TableCtx {
   keepPlaceNow: () => void;
   keepAsked: (p: PlayState, ask: DmAsk, options: readonly DmOption[]) => void;
   keepAnswer: (p: PlayState, ask: DmAsk, raw: string) => void;
-  placeLoaded: (p: PlayState, save: { id: string; kind: string }) => void;
+  placeLoaded: (p: PlayState, save: { id: string; kind: string; data?: unknown }) => void;
   answerIn: (p: PlayState, data: unknown) => { ask: DmAsk; reply: DmReply; raw: string } | null;
   // ---- src/games/livingtable/table/flows/dmFlow.ts
   sampleState: SampleState;

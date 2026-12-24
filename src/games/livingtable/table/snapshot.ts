@@ -79,6 +79,8 @@ export type PlaySnapshot = SnapshotBase & {
   creatureSeq: number;
   /** A DM answer that had arrived and was not played out yet when this was written: what was asked, and the answer as it came. It is paid for, so going back to this save plays it. */
   pendingReply?: { ask: DmAsk; raw: string };
+  /** Written while the DM was being asked: whoever goes back to this save is still to be told that the question was cut off. */
+  cutOff?: true;
   /** The fight, when one is on: its order, whose turn it is and what each has left, so a save made mid-fight puts the fight back too. Left out (null) while exploring. */
   round?: CombatRound | null;
 };
@@ -228,6 +230,9 @@ export function pendingReplyOf(data: unknown): { ask: DmAsk; raw: string } | nul
   return ok ? { ask: a as unknown as DmAsk, raw: r.raw } : null;
 }
 
+/** Whether a save was written while the DM was being asked, and nobody has been told yet that the question was cut off. */
+export const cutOffIn = (data: unknown): boolean => isRec(data) && data.cutOff === true;
+
 /** The scene a snapshot holds, as a fresh PlayState: new animated figures, the fight if one was on, the suggested moves. Null when it is not a snapshot. Reads both the shape with creatures and a save from before them (one monster). */
 export function fromSnapshot(data: unknown): PlayState | null {
   if (!isSnapshot(data)) return null;
@@ -274,7 +279,7 @@ export function fromSnapshot(data: unknown): PlayState | null {
     const legacyBodies = s.bodies ?? (s.fallenAt ? [{ ...bodyFor("body-1", kit.monster, s.fallenAt, []), looted: true, engineLootRolled: true }] : []);
     bodies = legacyBodies.map((b) => ({ ...b, token: kit.monster }));
   }
-  const { v: _v, monster: _monster, monsterSeen: _seen, monsterCarried: _carried, creatures: _creatures, spawned: _spawned, creatureSeq: _seq, room: _room, bodies: _bodies, round: _round, adventureId: _aid, progress: _prog, places: _places, featuresFound: _found, goneSpawns: _gone, storyRecent: _recent, options: _options, pendingReply: _pendingReply, ...scene } = rest as typeof rest & Record<string, unknown>;
+  const { v: _v, monster: _monster, monsterSeen: _seen, monsterCarried: _carried, creatures: _creatures, spawned: _spawned, creatureSeq: _seq, room: _room, bodies: _bodies, round: _round, adventureId: _aid, progress: _prog, places: _places, featuresFound: _found, goneSpawns: _gone, storyRecent: _recent, options: _options, pendingReply: _pendingReply, cutOff: _cutOff, ...scene } = rest as typeof rest & Record<string, unknown>;
   const p: PlayState = {
     ...(scene as Omit<SnapshotBase, "bodies" | "explored" | "adventureId" | "progress" | "places" | "featuresFound" | "goneSpawns" | "storyRecent">),
     room,

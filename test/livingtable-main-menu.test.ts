@@ -24,6 +24,8 @@ import { newAdventurePlay } from "../src/games/livingtable/table/adventureRun";
 import { NEW_GAME_CHECKPOINT, continueTarget, creditLines, installMainMenu, liveGame } from "../src/games/livingtable/table/flows/mainMenu";
 import { mainMenuButtons, menuNavIndex, type MainMenuOptions } from "../src/games/livingtable/table/ui/mainMenu";
 import { cardBadge, startCards } from "../src/games/livingtable/table/ui/screenHelpers";
+import { SET_ASIDE_LABEL } from "../src/games/livingtable/session/savePoints";
+import { pendingReplyOf, toSnapshot } from "../src/games/livingtable/table/snapshot";
 import { SPLASH_LINES, SPLASH_MIN_MS, splashRemainingMs } from "../src/games/livingtable/Splash";
 import { SRD_ATTRIBUTION } from "../src/games/livingtable/menu/labels";
 import type { TableCtx } from "../src/games/livingtable/table/tableCtx";
@@ -150,7 +152,7 @@ async function rig(opts: { live?: boolean; paused?: boolean; withSave?: boolean;
   tc.openMainMenu();
   const done = (): void => offs.forEach((off) => off());
   cleanups.push(done);
-  return { tc, session, calls, opts: () => shown!, done };
+  return { tc, session, calls, opts: () => shown!, play: made, done };
 }
 
 test("opening the menu from a game: Continue is on and goes back to that game without loading anything", async () => {
@@ -251,6 +253,23 @@ test("pressing New game again on the same unchanged game does not stack a second
       r.opts().onNew();
     }
     assert.equal(r.session.saves.list().filter((s) => s.label === NEW_GAME_CHECKPOINT).length, 1);
+  } finally {
+    r.done();
+  }
+});
+
+test("New game in the middle of a DM turn does not save half of it: the running game's own save has the whole answer, and it is the one kept", async () => {
+  const r = await rig({ live: true });
+  try {
+    const paid = { ...toSnapshot(r.session.play!), pendingReply: { ask: { kind: "freehand" as const, text: "I listen." }, raw: "{}" } };
+    r.session.saves.keep(paid, null);
+    // The answer is half played out.
+    r.session.play!.log.push({ text: "You put an ear to the stone.", tone: "dm" });
+    r.tc.dmCtl = new AbortController();
+    r.opts().onNew();
+    assert.equal(r.session.saves.list().length, 1);
+    r.session.saves.keep(toSnapshot(r.play()), null); // the next game begins
+    assert.deepEqual(r.session.saves.list().map((s) => [s.label, pendingReplyOf(s.data) !== null]), [["", false], [SET_ASIDE_LABEL, true]]);
   } finally {
     r.done();
   }
