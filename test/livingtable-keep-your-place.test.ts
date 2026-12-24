@@ -470,6 +470,25 @@ test("offline the line says where the game is, no call goes out for every step, 
   s.dispose();
 });
 
+test("the first turn after the connection is back goes up like any other, and is not called saved before it has", async () => {
+  const world = account();
+  const s = device(world.server, { retryMs: 60_000 });
+  await s.ready();
+  const book = createSaveBook(s.saves);
+  const p = game();
+  world.down = true;
+  let id = book.keep(later(p, "one"), null);
+  await s.flush();
+  world.down = false;
+  await s.sync(); // what the browser's "online" does
+  id = book.keep(later(p, "two"), id);
+  assert.equal(statusText(s.status()), "Saving...");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal((world.rows.get(CURRENT_KEY)!.payload as SavePoint).id, id);
+  assert.equal(statusText(s.status()), "Saved to your account.");
+  s.dispose();
+});
+
 test("a running game the server once turned down is offered again once it has changed", async () => {
   const world = account();
   const put = world.server.put;

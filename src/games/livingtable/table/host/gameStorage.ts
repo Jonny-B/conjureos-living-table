@@ -1008,7 +1008,12 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     if (failure && failure !== serverFailure) fail(failure);
     serverFailure = failure;
     // Every row has been offered once, so the older local saves are migrated; "synced" is only claimed when nothing is refused or waiting.
-    if (problem === null) env.migrated = true;
+    if (problem === null) {
+      env.migrated = true;
+      // The server is there again: nothing waits for a retry, and the next turn goes up like any other.
+      if (retryTimer !== null) clearTimeout(retryTimer);
+      retryTimer = null;
+    }
     if (failure === null && result.pending === 0) env.lastSyncedAt = new Date().toISOString();
     saveEnv();
     if (failure) {
