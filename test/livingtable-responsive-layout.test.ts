@@ -218,7 +218,7 @@ test("stepCaption: 'Step 2 of 7: Class', clamped to the steps there are", () => 
 
 test("the style sheets: one condensed look, scroll shadows, a sticky pager and footer, the board-wide DM box, and nothing leaks", () => {
   const hud = read("src/games/livingtable/table/ui/hudStyle.ts");
-  assert.match(hud, /\.lto-hud-panel\[data-condensed="true"\]\{padding:3px 8px;gap:2px\}/);
+  assert.match(hud, /\.lto-hud-panel\[data-condensed="true"\]\{padding:3px 6px;gap:2px\}/);
   assert.match(hud, /data-layout="stacked"\]\{display:grid;grid-template-columns:minmax\(0,1fr\) minmax\(0,1fr\)/);
   assert.match(hud, /data-layout="condensed"\]>\.lto-hud-notices\{position:absolute;top:0/);
   assert.match(hud, /\.lto-gm-body\{[^}]*no-repeat local/, "the menu body shows scroll shadows");

@@ -88,6 +88,31 @@ export const specs = [
     },
   },
   {
+    name: "on a phone the panel's line is one line, down to 320 px, and a note over the panel leaves no piece of it showing",
+    async run({ newGame, assert }) {
+      for (const [width, height] of [[320, 568], [390, 844]]) {
+        const g = await newGame({ server: WITH_SERVER, script: dmScript(), viewport: { width, height }, hasTouch: true, isMobile: true });
+        const press = (p) => g.page.touchscreen.tap(p.x, p.y);
+        await press(await besideTobin(g, press));
+        await g.page.locator("[data-hud-notice][data-text^='To talk to']").waitFor({ timeout: 5000 });
+        const m = await g.page.evaluate(() => {
+          const box = (s) => {
+            const r = document.querySelector(s).getBoundingClientRect();
+            return { left: r.left, right: r.right, bottom: r.bottom, height: r.height };
+          };
+          return { note: box("[data-hud-notice]"), line: box("[data-hud-lines]"), words: box("[data-hud-lines] canvas"), panel: box(".lto-hud-panel") };
+        });
+        await g.screenshot(`note-${width}`);
+        const at = `${width}: ${JSON.stringify(m)}`;
+        assert.ok(m.line.height <= 24, `one line, ${at}`);
+        assert.ok(m.words.right <= m.panel.right - 4, `inside the panel, ${at}`);
+        assert.ok(m.line.bottom <= m.note.bottom + 2 && m.words.left >= m.note.left && m.words.right <= m.note.right, `the note covers it whole, ${at}`);
+        await g.close();
+      }
+    },
+  },
+
+  {
     name: "touch: lifting the finger after a long press picks nothing from the menu it opened, and a tap on a line still does",
     async run({ newGame, assert }) {
       const g = await newGame({ server: WITH_SERVER, script: dmScript(), viewport: { width: 390, height: 844 }, hasTouch: true });

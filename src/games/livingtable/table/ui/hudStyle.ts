@@ -81,7 +81,7 @@ export const HUD_CSS = `
 
 /* ---- the phone's condensed look (hudPanel.ts sets data-layout on the root) ---- */
 .lto-root.lto-hud[data-layout="condensed"]{gap:6px}
-.lto-hud-panel[data-condensed="true"]{padding:3px 8px;gap:2px}
+.lto-hud-panel[data-condensed="true"]{padding:3px 6px;gap:2px}
 .lto-hud-panel[data-condensed="true"] .lto-hud-bars{gap:2px;margin-top:0}
 .lto-hud-panel[data-condensed="true"] .lto-hud-lines{gap:1px}
 .lto-root.lto-hud[data-layout="condensed"] .lto-hud-meter{height:8px}
@@ -90,6 +90,8 @@ export const HUD_CSS = `
 @media (pointer: coarse){.lto-hud-tab{min-height:44px}}
 /* a pickup notice floats over the top row for its 3 s: nothing moves and it is never under the fold */
 .lto-root.lto-hud[data-layout="condensed"]>.lto-hud-notices{position:absolute;top:0;left:0;right:0;z-index:2;pointer-events:none;align-items:center}
+/* across the whole panel, so no edge of the words under it shows beside it */
+.lto-root.lto-hud.lto-px[data-layout="condensed"]>.lto-hud-notices{align-items:stretch}
 
 /* ---- an upright tablet: two columns, the status on the left, the DM's moves and the buttons on the right ---- */
 .lto-root.lto-hud[data-layout="stacked"]{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:start}
