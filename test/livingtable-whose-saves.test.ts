@@ -337,6 +337,27 @@ test("don't allow: the line says the saves are on this device only, why, and whe
   assert.equal(statusText(s.status()), "Saved to your account.");
 });
 
+test("without a connection a signed in player is told that, and is not asked to sign in", async () => {
+  const world = accounts();
+  let out = false;
+  const s = createGameStorage({ store: memStore(), remote: world.server, account: () => SIGNED_IN_ACCOUNT, signedOut: () => out, ...QUIET, retryMs: 5 });
+  await s.ready();
+  // What ConjureOS answers when it could not renew the sign in: the same as when nobody is signed in.
+  world.refuse = new LtSaveError("signed_out", "Sign in first.");
+  s.saves.write(SYNCED_SAVES_SCOPE, text(point("manual", 1)));
+  await s.flush();
+  assert.equal(statusText(s.status()), MESSAGES.offline);
+  assert.equal(s.status().state, "pending");
+  out = true;
+  await s.sync();
+  assert.equal(statusText(s.status()), MESSAGES.signedOut, "it is said when ConjureOS said so");
+  out = false;
+  world.refuse = null;
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(statusText(s.status()), "Saved to your account.", "and it goes up by itself afterwards");
+  s.dispose();
+});
+
 test("a question nobody answered is not put up again on every save of the visit", async () => {
   const world = accounts();
   world.refuse = new LtSaveError("unanswered", UNANSWERED);

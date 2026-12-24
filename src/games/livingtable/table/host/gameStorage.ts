@@ -243,10 +243,14 @@ const UNAVAILABLE_LIMIT = 3;
 /** How many unavailable failures in a row, with no success between, mean the server is out of reach and the push stops. */
 const OUTAGE_STREAK = 3;
 
-/** The line when ConjureOS itself did not let a call go (the person said no, did not answer, or is signed out), else null. */
-function hostRefusal(e: unknown): string | null {
+/**
+ * The line when ConjureOS itself did not let a call go (the person said no, did not answer, or is signed out), else null. ConjureOS also says
+ * "signed out" when it could not renew the sign in without a connection: `signedOut` is whether it said nobody is signed in, and without that
+ * the call failed like any other that did not get through.
+ */
+function hostRefusal(e: unknown, signedOut: boolean): string | null {
   if (!(e instanceof LtSaveError)) return null;
-  if (e.code === "signed_out") return MESSAGES.signedOut;
+  if (e.code === "signed_out") return signedOut ? MESSAGES.signedOut : MESSAGES.offline;
   return e.code === "blocked" || e.code === "unanswered" ? deviceOnlyMessage(e.message) : null;
 }
 
@@ -687,7 +691,8 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     else if (localFailure) publish("error", localFailure);
     else publish("synced", null);
   };
-  const unownedMessage = (): string => (opts.signedOut?.() === true ? MESSAGES.signedOut : MESSAGES.ownerUnknown);
+  const saidSignedOut = (): boolean => opts.signedOut?.() === true;
+  const unownedMessage = (): string => (saidSignedOut() ? MESSAGES.signedOut : MESSAGES.ownerUnknown);
 
   const notifyChange = (): void => {
     for (const cb of [...changeListeners]) {
@@ -858,7 +863,7 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     /** One key failed. A refusal for good parks that key alone; running out of room or an outage stops the push; anything else is counted against the key. */
     const refuse = (key: string, e: unknown): void => {
       const code = errorCode(e);
-      if (hostRefusal(e) !== null) throw e; // it is about this app's calls, not about the row: the whole run ends here
+      if (hostRefusal(e, saidSignedOut()) !== null) throw e; // it is about this app's calls, not about the row: the whole run ends here
       if (code === "too_many") {
         answered = true;
         streak = 0;
@@ -989,7 +994,7 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
       if (problem === null && pullRefusal !== null) problem = rejectionMessage([pullRefusal]);
     } catch (e) {
       const code = errorCode(e);
-      const host = hostRefusal(e);
+      const host = hostRefusal(e, saidSignedOut());
       if (host !== null) {
         problem = host;
         refusedByHost = true;
