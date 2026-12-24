@@ -1,6 +1,17 @@
 # Status
 
-Last updated: 2026-10-11, 0.13.0 (days, the World and The Quiet Under Blackstone) is live on the dev listing (version 7) and the prod listing (version 4).
+Last updated: 2026-12-24, 0.14.0 (saves in the account, the place kept after every turn; ConjureOS bug hunt, area 8) is on the dev listing. Prod still has 0.13.0 and follows ConjureOS's own prod release.
+
+## 0.14.0, saves that hold (dev, 2026-12-24)
+
+From the ConjureOS bug hunt (Jonny-B/ConjureOS#1306), each fix with a test that fails without it.
+
+- **Saves reach the account again**, and each person sees only their own. A game on screen that turns out to be another account's ends at the main menu, says so, and is not copied (`table/host/gameStorage.ts`, `gameHost.ts`).
+- **The place is kept after every turn** (the `current` save). An answer still playing when the game closes plays on return; a question cut off is said once. A loaded save takes the place only once something changes in it, and the place it replaces is set aside, one per game (`session/savePoints.ts` `setAside`).
+- **What asks the AI is marked first**, and a paid answer is not asked twice.
+- **Needs ConjureOS 0.212.0 or later on the same project**: its guard on whose storage an app reads. Without it, a game someone starts offline on another person's device goes into that person's account.
+- Left on purpose (note on #1306): raising an adventure's `version` closes its saves; a second rule-breaking DM answer is lost after two paid calls; unlimited healing or loot by asking; a roll can be thrown again by closing the game before it is saved.
+- **Checks**: typecheck, 2,330 unit tests, build, e2e 120 of 120. Not tested on a real phone.
 
 ## 0.13.0, days, the World and Blackstone (live)
 
