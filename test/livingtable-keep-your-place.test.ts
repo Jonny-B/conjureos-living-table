@@ -394,6 +394,33 @@ test("two devices, one game: play without a connection is kept when the other de
   assert.ok([...world.rows.values()].some((r) => JSON.stringify(r.payload).includes("turn 30, on the train")), "and it is in the account now");
 });
 
+test("two devices left open on two games and played in turns do not push a third game out", async () => {
+  const world = account();
+  const phone = device(world.server);
+  const desk = device(world.server);
+  await phone.ready();
+  await desk.ready();
+  const third = createSaveBook(desk.saves);
+  third.keep(later(game(), "the third game, far in"), null);
+  const pause = (): Promise<void> => new Promise((r) => setTimeout(r, 3));
+  const [g, h] = [game(), game()];
+  let [ig, ih]: [string | null, string | null] = [null, null];
+  for (let i = 1; i <= 7; i++) {
+    await pause();
+    ig = createSaveBook(desk.saves).keep(later(g, `desk ${i}`), ig);
+    await desk.flush();
+    await pause();
+    ih = createSaveBook(phone.saves).keep(later(h, `phone ${i}`), ih);
+    await phone.flush();
+  }
+  await desk.sync();
+  for (const [name, s] of [["desk", desk], ["phone", phone]] as const) {
+    const has = kept(s).map(lastWords);
+    assert.ok(has.includes("the third game, far in"), `${name}: ${has.join(" | ")}`);
+    assert.ok(has.includes("desk 7") && has.includes("phone 7"), `${name}: ${has.join(" | ")}`);
+  }
+});
+
 test("a device that goes on from what the other left does not set that aside", async () => {
   const world = account();
   const phone = device(world.server);

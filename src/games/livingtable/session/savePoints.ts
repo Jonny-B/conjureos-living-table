@@ -77,12 +77,21 @@ export function makeSavePoint<T>(kind: SaveKind, label: string, data: T, now: Da
   };
 }
 
-/** Keep the first SAVES_KEEP[kind] of each kind, in the order given. */
+/**
+ * Keep the first SAVES_KEEP[kind] of each kind, in the order given, and of the places set aside (setAside) the first of each game: two
+ * devices that take turns would otherwise fill the manual saves with places of the games they play and push every other game out.
+ */
 function trimPerKind<T>(saves: readonly SavePoint<T>[]): SavePoint<T>[] {
   const seen: Record<SaveKind, number> = { rest: 0, checkpoint: 0, manual: 0, current: 0 };
+  const aside = new Set<string>();
   const out: SavePoint<T>[] = [];
   for (const s of saves) {
     if (seen[s.kind] >= SAVES_KEEP[s.kind]) continue;
+    if (isSetAside(s)) {
+      const game = gameIdOf(s) ?? s.id;
+      if (aside.has(game)) continue;
+      aside.add(game);
+    }
     seen[s.kind] += 1;
     out.push(s);
   }
