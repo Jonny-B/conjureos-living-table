@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-24, 0.15.1 (0.14.0 and 0.15.0: saves in the account, the place kept after every turn; 0.15.1: Load and Settings open over a story card; ConjureOS bug hunt, area 8) is on the dev listing. Prod still has 0.13.0 and follows ConjureOS's own prod release.
+Last updated: 2026-12-24, 0.15.1 (0.14.0 and 0.15.0: saves in the account, the place kept after every turn; 0.15.1: Load and Settings open over a story card; ConjureOS bug hunt, area 8) is on the dev and prod listings (PR #20, merge `072d4b0`, prod version 5).
 
 ## 0.14.0, saves that hold (dev, 2026-12-24)
 
