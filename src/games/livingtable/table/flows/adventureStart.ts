@@ -295,9 +295,10 @@ export function installAdventureStart(tc: TableCtx): void {
   /** Anything awake and hostile where the hero has just arrived starts the fight at once; a sleeper that notices them joins it. */
   async function arrivalFight(): Promise<void> {
     // The world is locked while a story screen is up: the fight starts once it is read or clicked through.
-    await tc.overlay.whenStoryClosed();
-    if (!tc.alive) return;
+    // A save loaded meanwhile closes it too, and is not this arrival: it goes on as it was saved.
     const p = tc.st();
+    await tc.overlay.whenStoryClosed();
+    if (!tc.alive || tc.st() !== p) return;
     if (!p.round && awakeHostiles(p).length > 0) await tc.beginFight(false, []);
     await tc.afterHeroAction();
   }

@@ -33,7 +33,8 @@ export function installGameMenu(tc: TableCtx): void {
   let view: GameMenuView | null = null;
   let watch: ReturnType<typeof setInterval> | undefined;
 
-  const storyUp = (): boolean => (tc.overlay as unknown as StoryView).storyOpen?.() === true;
+  /** A story screen has the floor. One that waits behind the main menu does not: Load and Settings there open as ever. */
+  const storyUp = (): boolean => tc.menuScr === null && (tc.overlay as unknown as StoryView).storyOpen?.() === true;
 
   /** The game as the menu shows it. */
   function dataNow(): GameMenuData {

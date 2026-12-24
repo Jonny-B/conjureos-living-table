@@ -62,6 +62,24 @@ async function deltaOf(g, stat) {
 
 export const specs = [
   {
+    name: "a story card is up: the page bar's Menu, then Load and Settings, open over it, and the card is still there afterwards",
+    async run({ newGame, assert }) {
+      const g = await newGame({ server: WITH_SERVER, script: dmScript() });
+      await g.driver.ready();
+      await g.driver.quickStart();
+      await g.page.locator("[data-lto-story]:not([hidden])").waitFor({ timeout: T });
+      for (const tab of ["saves", "settings"]) {
+        await g.driver.openMenu(tab);
+        await g.page.waitForTimeout(500); // the menu looks every 200 ms whether a story has come up
+        assert.equal((await g.driver.menuTabs()).find((t) => t.selected)?.id, tab, "it stays open");
+        await g.page.keyboard.press("Escape");
+        await g.page.locator("[data-game-menu]").waitFor({ state: "detached", timeout: T });
+      }
+      await g.page.locator('[data-ltm-act="continue"]').click({ timeout: T });
+      assert.equal(await g.driver.storyOpen(), true, "the story card is where it was");
+    },
+  },
+  {
     name: "the Menu opens inside the stage with six tabs in order, Escape closes it, and Sheet is gone from the side panel",
     async run({ newGame, assert }) {
       const g = await newGame({ server: WITH_SERVER, script: dmScript() });
