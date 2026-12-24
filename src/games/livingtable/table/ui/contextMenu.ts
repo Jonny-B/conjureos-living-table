@@ -23,11 +23,16 @@ import type { OverlayCtx } from "./overlayCtx";
     rows: HTMLElement[];
     focus: number;
     openedAt: number;
+    /** A press began on the menu itself. The click a finger makes as it lifts from the long press that opened the menu has none, and picks nothing. */
+    pressed: boolean;
     prevFocus: Element | null;
     off: () => void;
     /** What was typed in the text line, kept across a redraw (the window resizing under an open menu). */
     draft?: string;
   }
+
+/** Under the text line: what is written there goes to the AI. */
+export const AI_ANSWERS = "The AI answers what you write.";
 
 /** True on a phone or tablet: a finger, so no field takes the keyboard until it is tapped. */
 function coarsePointer(): boolean {
@@ -52,6 +57,15 @@ export function installContextMenu(oc: OverlayCtx): void {
     const svg = svgEl("svg", { viewBox: "0 0 576 512", "aria-hidden": "true", focusable: "false" });
     svg.append(svgEl("path", { d: STAR_PATH }));
     return svg;
+  }
+
+  /** The small mark of a line the AI answers (its words for a screen reader are in the line's name). */
+  function aiMark(): HTMLElement {
+    const chip = el("span", "lto-ai-mark");
+    chip.setAttribute("aria-hidden", "true");
+    if (oc.isPixel()) chip.append(oc.px("AI", { scale: 2, color: PX.muted, outline: PX.dark }));
+    else chip.textContent = "AI";
+    return chip;
   }
 
   const askInput = (m: MenuState): HTMLInputElement | null => m.node.querySelector<HTMLInputElement>("input[data-lto-cm-input]");
@@ -179,6 +193,7 @@ export function installContextMenu(oc: OverlayCtx): void {
           submitText(m, i);
         });
         row.append(input, send);
+        if (e.enabled && e.ai) row.append(line("lto-cm-why lto-cm-ask-reason", AI_ANSWERS, PX.muted));
         if (!e.enabled && e.reason) {
           const why = line("lto-cm-reason lto-cm-ask-reason", e.reason, "#ff8c7a");
           row.append(why);
@@ -206,6 +221,7 @@ export function installContextMenu(oc: OverlayCtx): void {
       if (e.note) text.append(line("lto-cm-note", e.note, PX.gold));
       if (!e.enabled && e.reason) text.append(line("lto-cm-reason", e.reason, "#ff8c7a"));
       row.append(mark, text);
+      if (e.ai) row.append(aiMark());
       row.addEventListener("pointerenter", (ev) => {
         // The mouse drifting over a line must not take the keyboard from the text line while someone types in it.
         if (ev.pointerType === "mouse" && !(document.activeElement instanceof HTMLInputElement && n.contains(document.activeElement))) setMenuFocus(m, i, false);
@@ -257,7 +273,19 @@ export function installContextMenu(oc: OverlayCtx): void {
     node.dataset.ltoMenu = "";
     node.setAttribute("role", "menu");
     node.setAttribute("aria-label", mopts.title ?? "Actions");
-    const m: MenuState = { at: { x: at.x, y: at.y }, entries: list, onPick, title: mopts.title, avoid: mopts.avoid, node, rows: [], focus: 0, openedAt: performance.now(), prevFocus: document.activeElement, off: () => {} };
+    const m: MenuState = { at: { x: at.x, y: at.y }, entries: list, onPick, title: mopts.title, avoid: mopts.avoid, node, rows: [], focus: 0, openedAt: performance.now(), pressed: false, prevFocus: document.activeElement, off: () => {} };
+    // Before anything in the menu hears of it: a click counts only when its press began here. (A click made by a program, a screen reader's too, has no
+    // press at all and says so: its detail is 0.)
+    node.addEventListener("pointerdown", () => void (m.pressed = true), true);
+    node.addEventListener(
+      "click",
+      (ev) => {
+        if (m.pressed || ev.detail === 0) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+      },
+      true,
+    );
     // The board and the page must not act on what is done in the menu.
     for (const type of ["pointerdown", "mousedown", "click", "dblclick", "contextmenu", "wheel"]) {
       node.addEventListener(type, (ev) => {

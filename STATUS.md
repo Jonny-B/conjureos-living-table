@@ -1,10 +1,21 @@
 # Status
 
-Last updated: 2026-10-11, 0.12.0 is live on dev (listing 6) and prod (listing 3); 0.13.0 (days, the World and The Quiet Under Blackstone) waits on branch `claude/dreamy-fermi-xg1ixr`, level with dev, not merged.
+Last updated: 2026-12-24, 0.15.1 (0.14.0 and 0.15.0: saves in the account, the place kept after every turn; 0.15.1: Load and Settings open over a story card; ConjureOS bug hunt, area 8) is on the dev listing. Prod still has 0.13.0 and follows ConjureOS's own prod release.
 
-## 0.13.0 on branch `claude/dreamy-fermi-xg1ixr`: days, the World and Blackstone (not merged)
+## 0.14.0, saves that hold (dev, 2026-12-24)
 
-Held on the branch by the owner ("we will merge when the others are done"). Brought level with dev's 0.12.0 on 2026-10-11; re-take the version at merge time if dev moves again.
+From the ConjureOS bug hunt (Jonny-B/ConjureOS#1306), each fix with a test that fails without it.
+
+- **Saves reach the account again**, and each person sees only their own. A game on screen that turns out to be another account's ends at the main menu, says so, and is not copied (`table/host/gameStorage.ts`, `gameHost.ts`).
+- **The place is kept after every turn** (the `current` save). An answer still playing when the game closes plays on return; a question cut off is said once. A loaded save takes the place only once something changes in it, and the place it replaces is set aside, one per game (`session/savePoints.ts` `setAside`).
+- **What asks the AI is marked first**, and a paid answer is not asked twice.
+- **Needs ConjureOS 0.212.0 or later on the same project**: its guard on whose storage an app reads. Without it, a game someone starts offline on another person's device goes into that person's account.
+- Left on purpose (note on #1306): raising an adventure's `version` closes its saves; a second rule-breaking DM answer is lost after two paid calls; unlimited healing or loot by asking; a roll can be thrown again by closing the game before it is saved.
+- **Checks**: typecheck, 2,330 unit tests, build, e2e 120 of 120. Not tested on a real phone.
+
+## 0.13.0, days, the World and Blackstone (live)
+
+Live 2026-10-11: dev listing version 7, prod listing version 4 (release PR #18, merge `7609a08`). Both publish runs logged the version line; the asset files were reused, not re-uploaded.
 
 - **Days**: a long rest moves the day on; `it is day N or later` is a condition; the Journal shows "Day N" for an adventure that keeps time.
 - **World**: `## World` beats and ways out fire in any scene (the villain's clock). The brief tells the DM what comes next, DM ONLY.
@@ -128,7 +139,7 @@ clothing drab, and the skeleton is near white in Cel bands and Plain.
 - Music and sound effects (#14): the owner picks six tracks (title, village, tavern, cellar, combat, victory); effects are procedural plus CC0 packs; an Audio tab on the bench first.
 - Open owner questions from the bug bash are listed on issue #13 (a bigger phone board by following the hero, the portrait tablet layout, the "AI written" tag).
 - Owner calls from the port: (1) a player with a save lands in their newest save on open, not the start screen, keep it? (2) the Adventures bar button mid-game opens the start screen with no confirm; saves are kept. (3) with no AI permission or outside ConjureOS the DM is off and says so, no stand-in answer; keep it? (4) the start screen's "Test rooms" heading, rename it "Example adventures for testing"? (5) prune the old CSS, and trim the hub and campaign code left in `src/bridge/gamesApi.ts` and `src/bridge/ai.ts`?
-- Stale text to clean: CLAUDE.md (the `actions.ts` and `Bits.tsx` lines and the "Conjure Games registration" section), README.md (the `conjureGamesEntry` sentence), and comments in about 15 `src` files that still name deleted files. The game window has no Rules or Bestiary tab yet (the bench has both).
+- Stale text to clean: comments in about 15 `src` files that still name deleted files. The game window has no Rules or Bestiary tab yet (the bench has both).
 - Owner review of adventures/rat-cellar.md (30 marks) and the balance calls on #12 (the goblin is the hard fight unarmored; sleeper advantage and sneak attack are not in the engine).
 - Owner's calls pending: how dice skins are sold (#6); a deliberate 1 px breathing bob for 16 px idles (they are now still).
 - Owner picks still open from 2026-09-30: ground style, character style and size for the game.

@@ -9,7 +9,7 @@ import { FEET_PER_TILE, isPlayersTurn } from "../../menu/combatRound";
 import { approachTile, pathTo } from "../../world/pathing";
 import { tileDistance } from "../../world/reach";
 import { DOWN_NOTE, NOT_SEEN, creatureAt, creatureName, heroDown, hostilesOf, type Creature, type PlayState, type XY } from "../state";
-import { heroAttackRules, heroInteractRules, heroStepTo, stealthy, type Swing } from "../fightRules";
+import { heroAttackRules, heroInteractRules, heroStepTo, nobodyToFight, stealthy, type Swing } from "../fightRules";
 import { exitOn } from "../adventureRun";
 import { creatureInSight, heroActionReady, heroField, heroReachTiles, heroesTurn, noticers, sightKit } from "../sight";
 import { bark, barksFor, dieOf, signedNum } from "./tableKit";
@@ -60,6 +60,7 @@ export function installAttack(tc: TableCtx): void {
     // The story hears about items that came or went, and plays out what it did (cards, the dialogue box, the journal) once the table is free.
     if (!tc.busy && tc.st().adventureId) tc.flushAdventure();
     if (tc.busy) return;
+    tc.keepPlace(now);
     // The world is locked while a screen is over the board (a story, the game menu, a start or hero screen): a walk already under way
     // waits, and its arrival (the dice tray, a DM turn) does not fire beneath it. This sits after the flush above, which can open a story.
     if (tc.overlayOpen()) return;
@@ -240,7 +241,7 @@ export function installAttack(tc: TableCtx): void {
   async function attackNearest(): Promise<void> {
     if (tc.busy) return;
     const p = tc.st();
-    if (hostilesOf(p).length === 0) return tc.refuse("Nothing left to fight. Press Reset scene to bring it back.");
+    if (hostilesOf(p).length === 0) return tc.refuse(nobodyToFight(p));
     const foe = nearestFoe(p);
     if (!foe) return tc.refuse("You do not see anything to attack.");
     runPlan(attackPlanFor(foe.at));

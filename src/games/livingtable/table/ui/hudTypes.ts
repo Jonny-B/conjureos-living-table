@@ -58,6 +58,8 @@ export interface HudOption {
   id: string;
   label: string;
   key?: string;
+  /** Pressing it asks the AI: the button carries a small AI mark. */
+  ai?: boolean;
 }
 export type LogTone = "good" | "bad" | "plain" | "dm";
 /** One line of the log drawer: a roll, a find, a line of narration. */
@@ -157,7 +159,10 @@ export interface Hud {
   isDrawerOpen(): boolean;
   /** The tab showing, or null when the drawer is shut. */
   drawerTab(): DrawerTab | null;
-  /** A small note under the drawer buttons ("+ a few tarnished copper coins") that fades after about 3 s. At most two show; the oldest goes first. */
-  notice(text: string, tone?: "good" | "bad" | "plain"): void;
+  /**
+   * A small note under the drawer buttons ("+ a few tarnished copper coins") that fades after about 3 s. At most two show; the oldest goes first.
+   * `beside`: only where it has room of its own. On a phone a note lies over the hero's name and hit points, and this one is not worth that.
+   */
+  notice(text: string, tone?: "good" | "bad" | "plain", beside?: boolean): void;
   destroy(): void;
 }

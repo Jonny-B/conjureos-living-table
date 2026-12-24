@@ -9,11 +9,12 @@
  * storage access, no clock reads except the optional `now` arguments, so every
  * rule below runs in plain Node.
  *
- * Three kinds, each trimmed on its own so a run of automatic checkpoints can
+ * Four kinds, each trimmed on its own so a run of automatic checkpoints can
  * never push out the long-rest saves a player is relying on:
  *   - "rest": written by a long rest (the once-a-day rest in the SRD).
  *   - "checkpoint": written automatically when a scene starts.
- *   - "manual": written on request.
+ *   - "manual": written on request, and a running game another one took the place of (setAside).
+ *   - "current": the running game as it was after its last turn. There is one, rewritten all the time; Continue goes back to it.
  *
  * The long-rest gate for the bench and the game is `restBlockedReason` here:
  * the sheet's own rule first (health.ts), then the table-side refusals the
@@ -22,7 +23,7 @@
 import type { CharacterSheet } from "../characters/creation";
 import { longRestBlockedReason } from "../characters/health";
 
-export type SaveKind = "rest" | "checkpoint" | "manual";
+export type SaveKind = "rest" | "checkpoint" | "manual" | "current";
 
 export interface SavePoint<T = unknown> {
   id: string;
@@ -44,16 +45,17 @@ export const SAVE_FORMAT_VERSION = 1;
 export const SAVES_KEEP: Readonly<Record<SaveKind, number>> = Object.freeze({
   rest: 3,
   checkpoint: 3,
-  manual: 3,
+  manual: 5,
+  current: 1,
 });
 
 /** The largest single save (its JSON text, in UTF-8 bytes) parseSaves will accept. */
 export const SAVE_MAX_BYTES = 200 * 1024;
 
 /** The largest stored text parseSaves will even try to read: every kept save at its size limit, plus slack. */
-const MAX_TEXT_BYTES = (SAVES_KEEP.rest + SAVES_KEEP.checkpoint + SAVES_KEEP.manual) * SAVE_MAX_BYTES + 64 * 1024;
+const MAX_TEXT_BYTES = (SAVES_KEEP.rest + SAVES_KEEP.checkpoint + SAVES_KEEP.manual + SAVES_KEEP.current) * SAVE_MAX_BYTES + 64 * 1024;
 
-const KINDS: readonly SaveKind[] = Object.freeze(["rest", "checkpoint", "manual"] as const);
+const KINDS: readonly SaveKind[] = Object.freeze(["rest", "checkpoint", "manual", "current"] as const);
 
 function isSaveKind(value: unknown): value is SaveKind {
   return typeof value === "string" && (KINDS as readonly string[]).includes(value);
@@ -75,12 +77,21 @@ export function makeSavePoint<T>(kind: SaveKind, label: string, data: T, now: Da
   };
 }
 
-/** Keep the first SAVES_KEEP[kind] of each kind, in the order given. */
+/**
+ * Keep the first SAVES_KEEP[kind] of each kind, in the order given, and of the places set aside (setAside) the first of each game: two
+ * devices that take turns would otherwise fill the manual saves with places of the games they play and push every other game out.
+ */
 function trimPerKind<T>(saves: readonly SavePoint<T>[]): SavePoint<T>[] {
-  const seen: Record<SaveKind, number> = { rest: 0, checkpoint: 0, manual: 0 };
+  const seen: Record<SaveKind, number> = { rest: 0, checkpoint: 0, manual: 0, current: 0 };
+  const aside = new Set<string>();
   const out: SavePoint<T>[] = [];
   for (const s of saves) {
     if (seen[s.kind] >= SAVES_KEEP[s.kind]) continue;
+    if (isSetAside(s)) {
+      const game = gameIdOf(s) ?? s.id;
+      if (aside.has(game)) continue;
+      aside.add(game);
+    }
     seen[s.kind] += 1;
     out.push(s);
   }
@@ -95,6 +106,54 @@ function trimPerKind<T>(saves: readonly SavePoint<T>[]): SavePoint<T>[] {
  */
 export function addSave<T>(saves: readonly SavePoint<T>[], save: SavePoint<T>): SavePoint<T>[] {
   return trimPerKind([save, ...saves.filter((s) => s.id !== save.id)]);
+}
+
+const byNewest = (a: SavePoint, b: SavePoint): number => Date.parse(b.savedAt) - Date.parse(a.savedAt);
+
+/** The label of a running game that another one took the place of. */
+export const SET_ASIDE_LABEL = "Where you were before";
+
+/** A place kept by setAside, not one the player or the story saved. */
+export const isSetAside = (s: SavePoint): boolean => s.kind === "manual" && s.label === SET_ASIDE_LABEL;
+
+/** The game a save is of (PlayState.gameId), or null in one from before that was kept. */
+export const gameIdOf = (s: SavePoint): string | null => gameOf(s.data).id;
+
+/** Which game a payload is of, whether its hero is down, and what its Log says: all that is read from a payload here, and only to decide what setAside keeps. */
+function gameOf(data: unknown): { id: string | null; down: boolean; log: unknown[] } {
+  const d = (typeof data === "object" && data !== null ? data : {}) as { gameId?: unknown; hero?: { downed?: unknown; stable?: unknown; dead?: unknown } | null; log?: unknown };
+  return {
+    id: typeof d.gameId === "string" ? d.gameId : null,
+    down: d.hero?.downed === true || d.hero?.stable === true || d.hero?.dead === true,
+    log: Array.isArray(d.log) ? d.log.map((l: { text?: unknown } | null) => l?.text) : [],
+  };
+}
+
+/** How many of a Log's last lines say which place it is. */
+const LOG_TAIL = 8;
+/**
+ * Whether `s` is the game of `cur` played on from that very place: made later, with the last lines of `cur`'s Log in its own. A later save alone
+ * says nothing, it can be of another try at the same game (an older save gone back to, or play on another device).
+ */
+function playedOnFrom(s: SavePoint, cur: SavePoint): boolean {
+  const [there, here] = [gameOf(s.data), gameOf(cur.data)];
+  if (here.id === null || there.id !== here.id || Date.parse(s.savedAt) < Date.parse(cur.savedAt)) return false;
+  const tail = here.log.slice(-LOG_TAIL);
+  return tail.length === 0 || there.log.some((_, i) => tail.every((line, j) => there.log[i + j] === line));
+}
+
+/**
+ * Another game (a new one, an older save gone back to, one from another device) takes the place of the running game `cur`: take `cur` out of
+ * the list, and keep it as a "manual" save, so nobody loses where they were. Not kept: a game whose hero is down (its last save is what they
+ * go back to), and a place the list has a save of that was played on from there. An earlier one of the same game set aside is replaced, so
+ * going back and forth in one game cannot push the other games' saves out.
+ */
+export function setAside<T>(saves: readonly SavePoint<T>[], cur: SavePoint<T>): SavePoint<T>[] {
+  const rest = saves.filter((s) => s.id !== cur.id);
+  const game = gameOf(cur.data);
+  if (game.down || rest.some((s) => s.kind !== "current" && playedOnFrom(s, cur))) return rest;
+  const kept: SavePoint<T> = { ...cur, id: `manual-${cur.id}`, kind: "manual", label: SET_ASIDE_LABEL };
+  return trimPerKind([...rest.filter((s) => s.id !== kept.id && !(isSetAside(s) && game.id !== null && gameIdOf(s) === game.id)), kept].sort(byNewest));
 }
 
 /** The newest save, optionally only among the given kinds. The list is newest first, so this is the first match. */
@@ -178,6 +237,8 @@ export function saveLabel(save: SavePoint, now: Date = new Date()): string {
     what = label && label.toLowerCase() !== "long rest" ? `Long rest: ${label}` : "Long rest";
   } else if (save.kind === "checkpoint") {
     what = label ? `Checkpoint: ${label}` : "Checkpoint";
+  } else if (save.kind === "current") {
+    what = "Where you left off";
   } else {
     what = label || "Saved game";
   }

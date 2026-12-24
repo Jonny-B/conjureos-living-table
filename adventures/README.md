@@ -97,7 +97,7 @@ Two more habits:
 | Field | Required | Meaning |
 |---|---|---|
 | `id` | no | The adventure's id. Default: made from the title. |
-| `version` | yes | A whole number. Raise it when a saved game should treat the adventure as changed. (Missing, it is 1 and the checker warns.) |
+| `version` | yes | A whole number. Raise it only when saves made before the change must not be played on: every one of them stops opening. (Missing, it is 1 and the checker warns.) |
 | `author` | yes | `owner`, or `ai` for an adventure the optional AI writer produced. (Missing, it is `owner` and the checker warns.) |
 | `levels` | no | `1 to 3`, `1-3` or `2`. |
 | `tone` | no | A sentence about the mood. The DM is told it. |

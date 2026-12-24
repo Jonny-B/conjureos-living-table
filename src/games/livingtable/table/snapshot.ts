@@ -4,8 +4,8 @@
  *
  * session/savePoints.ts decides what to keep and how a save reads back; this is
  * what the table puts in one. A snapshot is the scene minus what only the picture
- * needs (the two animated figures, the fight's pending note, the DM's suggested
- * moves) and with the explored squares written as text. Moved out of the asset
+ * needs (the two animated figures, the fight's pending note) and with the explored
+ * squares written as text. Moved out of the asset
  * bench's registry as it was, with one change: the saves are no longer read from
  * and written to localStorage here. They go through the host's `storage.saves`
  * under one scope (SAVES_SCOPE), so the bench and the game each keep them where
@@ -20,10 +20,11 @@ import { refreshRetiredNames } from "../characters/creation";
 import { type ArchetypeId } from "../characters/equipmentTypes";
 import type { CombatRound } from "../menu/combatRound";
 import { bodyFor, carriedBy, type BodyState, type CarriedItem } from "../rules/corpses";
-import { addSave, latestSave, makeSavePoint, parseSaves, serializeSaves, type SaveKind, type SavePoint } from "../session/savePoints";
+import { SAVE_MAX_BYTES, addSave, isSetAside, latestSave, makeSavePoint, parseSaves, serializeSaves, setAside, type SaveKind, type SavePoint } from "../session/savePoints";
 import { locationOf, progressMatches, sceneOf, type AdventureProgress } from "../adventures/types";
 import type { TileId } from "../world/cell";
 import { CELL_HEIGHT, CELL_WIDTH } from "../world/coordinates";
+import { DM_OPTION_ACTS, type DmAsk, type DmOption } from "./dmCore";
 import { adventureById } from "./adventureCatalog";
 import { walkableById } from "./catalog";
 import type { RoomChoice, TableStorage } from "./host";
@@ -57,7 +58,7 @@ export const LEGACY_SNAPSHOT_VERSION = 1;
 /** The scope the saves are kept under in the host's `storage.saves` (the host maps it to its own key). */
 export const SAVES_SCOPE = "saves";
 
-export type SnapshotBase = Omit<PlayState, "heroActor" | "creatures" | "room" | "spawned" | "creatureSeq" | "bodies" | "explored" | "exploredRev" | "round" | "note" | "options" | "dmJournal" | "rollJournal" | "adventurePending" | "boardEpoch" | "adventureId" | "progress" | "places" | "featuresFound" | "goneSpawns" | "storyRecent"> & {
+export type SnapshotBase = Omit<PlayState, "heroActor" | "creatures" | "room" | "spawned" | "creatureSeq" | "bodies" | "explored" | "exploredRev" | "round" | "note" | "dmJournal" | "rollJournal" | "adventurePending" | "boardEpoch" | "adventureId" | "progress" | "places" | "featuresFound" | "goneSpawns" | "storyRecent"> & {
   /** The adventure being played (id only), where the story stands, and what each place left behind. Absent in a save from a test room or from before adventures. */
   adventureId?: string | null;
   progress?: AdventureProgress | null;
@@ -76,6 +77,10 @@ export type PlaySnapshot = SnapshotBase & {
   creatures: SavedCreature[];
   spawned: Record<string, number>;
   creatureSeq: number;
+  /** A DM answer that had arrived and was not played out yet when this was written: what was asked, and the answer as it came. It is paid for, so going back to this save plays it. */
+  pendingReply?: { ask: DmAsk; raw: string };
+  /** Written while the DM was being asked: whoever goes back to this save is still to be told that the question was cut off. */
+  cutOff?: true;
   /** The fight, when one is on: its order, whose turn it is and what each has left, so a save made mid-fight puts the fight back too. Left out (null) while exploring. */
   round?: CombatRound | null;
 };
@@ -97,7 +102,7 @@ export const decodeExplored = (s: string): Uint8Array => Uint8Array.from(s, (c) 
 
 /** A copy that later play cannot reach into. */
 export function toSnapshot(p: PlayState): PlaySnapshot {
-  const { heroActor: _hero, creatures, explored, exploredRev: _rev, round, note: _note, options: _options, dmJournal: _dm, rollJournal: _rolls, adventurePending: _pending, boardEpoch: _epoch, ...rest } = p;
+  const { heroActor: _hero, creatures, explored, exploredRev: _rev, round, note: _note, dmJournal: _dm, rollJournal: _rolls, adventurePending: _pending, boardEpoch: _epoch, ...rest } = p;
   // A creature's actor is the picture, not the scene.
   const saved: SavedCreature[] = creatures.map(({ actor: _actor, ...c }) => c);
   return JSON.parse(JSON.stringify({ ...rest, creatures: saved, round, v: SNAPSHOT_VERSION, explored: encodeExplored(explored) })) as PlaySnapshot;
@@ -139,6 +144,7 @@ export function isSnapshot(d: unknown): d is StoredSnapshot {
   if (d.v === LEGACY_SNAPSHOT_VERSION && d.monsterCarried !== undefined && !(Array.isArray(d.monsterCarried) && d.monsterCarried.every(isCarriedLike))) return false;
   if (d.piles !== undefined && !(Array.isArray(d.piles) && d.piles.every((q) => isRec(q) && inRoom(q.at) && Array.isArray(q.items) && q.items.every(isStr)))) return false;
   if (d.itemFlags !== undefined && !(isRec(d.itemFlags) && Object.values(d.itemFlags).every(isRec))) return false;
+  if (d.gameId !== undefined && !isStr(d.gameId)) return false;
   // Hiding, sneaking and the lock's DC came later: an older save has none of them.
   if ((d.heroHidden !== undefined && typeof d.heroHidden !== "boolean") || (d.sneaking !== undefined && typeof d.sneaking !== "boolean") || (d.doorLockDc !== undefined && !isNum(d.doorLockDc))) return false;
   return true;
@@ -206,7 +212,41 @@ function roundFromSnapshot(raw: unknown, creatures: readonly SavedCreature[]): C
   return raw as unknown as CombatRound;
 }
 
-/** The scene a snapshot holds, as a fresh PlayState: new animated figures, the fight if one was on, no suggested moves. Null when it is not a snapshot. Reads both the shape with creatures and a save from before them (one monster). */
+/** The suggested moves a save holds (one from before they were kept has none); anything else in their place is dropped, and the save still opens. */
+function optionsOf(raw: unknown): DmOption[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((o): o is DmOption => isRec(o) && isStr(o.label) && isStr(o.say) && (o.act === undefined || (DM_OPTION_ACTS as readonly unknown[]).includes(o.act)))
+    .slice(0, 4)
+    .map((o) => {
+      // A save from before a whole question was kept names only who it was said to.
+      const npc = (o as { npc?: unknown }).npc;
+      const ask = askOf(o.ask) ?? (npc === undefined ? null : askOf({ kind: "freehand", text: o.say, npc }));
+      return { label: o.label, say: o.say, ...(o.act ? { act: o.act } : {}), ...(ask ? { ask } : {}) };
+    });
+}
+
+/** A question to the DM as a save holds it, or null when it is not one. */
+function askOf(a: unknown): DmAsk | null {
+  if (!isRec(a)) return null;
+  const ok =
+    a.kind === "examine"
+      ? isStr(a.what) && inRoom(a.at)
+      : a.kind === "freehand" && isStr(a.text) && (a.npc === undefined || (isRec(a.npc) && isStr(a.npc.id) && isStr(a.npc.name))) && (a.at === undefined || inRoom(a.at)) && (a.what === undefined || isStr(a.what));
+  return ok ? (a as unknown as DmAsk) : null;
+}
+
+/** The answer a save was written with before it was played out, or null. */
+export function pendingReplyOf(data: unknown): { ask: DmAsk; raw: string } | null {
+  const r = isRec(data) ? data.pendingReply : null;
+  const ask = isRec(r) ? askOf(r.ask) : null;
+  return ask && isRec(r) && isStr(r.raw) ? { ask, raw: r.raw } : null;
+}
+
+/** Whether a save was written while the DM was being asked, and nobody has been told yet that the question was cut off. */
+export const cutOffIn = (data: unknown): boolean => isRec(data) && data.cutOff === true;
+
+/** The scene a snapshot holds, as a fresh PlayState: new animated figures, the fight if one was on, the suggested moves. Null when it is not a snapshot. Reads both the shape with creatures and a save from before them (one monster). */
 export function fromSnapshot(data: unknown): PlayState | null {
   if (!isSnapshot(data)) return null;
   const s = JSON.parse(JSON.stringify(data)) as StoredSnapshot;
@@ -252,7 +292,7 @@ export function fromSnapshot(data: unknown): PlayState | null {
     const legacyBodies = s.bodies ?? (s.fallenAt ? [{ ...bodyFor("body-1", kit.monster, s.fallenAt, []), looted: true, engineLootRolled: true }] : []);
     bodies = legacyBodies.map((b) => ({ ...b, token: kit.monster }));
   }
-  const { v: _v, monster: _monster, monsterSeen: _seen, monsterCarried: _carried, creatures: _creatures, spawned: _spawned, creatureSeq: _seq, room: _room, bodies: _bodies, round: _round, adventureId: _aid, progress: _prog, places: _places, featuresFound: _found, goneSpawns: _gone, storyRecent: _recent, ...scene } = rest as typeof rest & Record<string, unknown>;
+  const { v: _v, monster: _monster, monsterSeen: _seen, monsterCarried: _carried, creatures: _creatures, spawned: _spawned, creatureSeq: _seq, room: _room, bodies: _bodies, round: _round, adventureId: _aid, progress: _prog, places: _places, featuresFound: _found, goneSpawns: _gone, storyRecent: _recent, options: _options, pendingReply: _pendingReply, cutOff: _cutOff, ...scene } = rest as typeof rest & Record<string, unknown>;
   const p: PlayState = {
     ...(scene as Omit<SnapshotBase, "bodies" | "explored" | "adventureId" | "progress" | "places" | "featuresFound" | "goneSpawns" | "storyRecent">),
     room,
@@ -277,7 +317,7 @@ export function fromSnapshot(data: unknown): PlayState | null {
     boardEpoch: nextBoardEpoch(),
     note: null,
     round: s.v === SNAPSHOT_VERSION ? roundFromSnapshot(s.round, s.creatures) : null,
-    options: [],
+    options: optionsOf((s as { options?: unknown }).options),
     heroActor: newActor("down"),
     explored: decodeExplored(explored),
     exploredRev: 1,
@@ -315,24 +355,78 @@ export function writeStoredSaves(store: TableStorage["saves"], list: readonly Sa
 
 /** One window's saves, newest first (savePoints.ts addSave), mirrored to the host's storage on every change. */
 export interface SaveBook {
-  /** Newest first. The same array object until the next add. */
+  /** Newest first. The same array object until the next change. */
   list(): readonly SavedGame[];
   /** Make a save of the scene as it is now (each kind trimmed on its own) and keep it. */
-  add(p: PlayState, kind: SaveKind, label: string): void;
-  /** A save by id, or the newest of any kind for "last". */
+  add(p: PlayState, kind: Exclude<SaveKind, "current">, label: string): void;
+  /**
+   * Keep the running game as it is now, in the one place there is for it. `last` is the id it was kept (or loaded) under before, null for a
+   * game that has not been. Another game found in that place (or this one, played on from somewhere else) is set aside, not lost. Returns the new id.
+   */
+  keep(data: PlaySnapshot, last: string | null): string;
+  /** A save by id, or for "last" the newest one that was saved: not the running game itself, and not one it took the place of (a hero who fell would be put back in the fight they had left). */
   find(id: string): SavedGame | undefined;
 }
 
-/** Read what the host kept, once, and keep a book of saves on top of it. The bench read them once per page load; a window reads them when it opens. */
+/** A snapshot that fits in one save: a very long Log gives up its oldest lines first, because a save over the limit would not read back at all. */
+function fitted(data: PlaySnapshot): PlaySnapshot {
+  const bytes = (): number => new TextEncoder().encode(JSON.stringify(data)).length;
+  while (data.log.length > 10 && bytes() > SAVE_MAX_BYTES - 2048) data.log = data.log.slice(Math.ceil(data.log.length / 4));
+  return data;
+}
+
+/**
+ * Read what the host kept, and keep a book of saves on top of it. Every change starts from what the storage holds then, not from what was
+ * read first: another window of the game may have saved since. A save this build cannot open (its adventure has changed) is not listed and
+ * is not thrown away either.
+ */
 export function createSaveBook(store: TableStorage["saves"]): SaveBook {
-  let saves: SavedGame[] = readStoredSaves(store);
+  const readable = new Map<string, boolean>(); // by save id: a save never changes once it is written
+  const shown = (all: readonly SavePoint[]): SavedGame[] =>
+    all.filter((s): s is SavedGame => {
+      let ok = readable.get(s.id);
+      if (ok === undefined) readable.set(s.id, (ok = isSnapshot(s.data)));
+      return ok;
+    });
+  const stored = (): SavePoint[] => {
+    try {
+      return parseSaves(store.read(SAVES_SCOPE));
+    } catch {
+      return [];
+    }
+  };
+  let all = stored();
+  let saves = shown(all);
+  let lastWrite: string | null = null;
+
+  /** What there is now: the storage's, and what this window holds when the storage did not take its last write. */
+  const latest = (): SavePoint[] => {
+    const now = stored();
+    if (lastWrite === null || now.some((s) => s.id === lastWrite)) return now;
+    const extra = all.filter((s) => !now.some((x) => x.id === s.id || (s.kind === "current" && x.kind === "current")));
+    return [...now, ...extra].sort((a, b) => Date.parse(b.savedAt) - Date.parse(a.savedAt));
+  };
+  /** Put a new save on top. Its time is never behind the newest one's, whatever this device's clock says: the order is what Continue goes by. */
+  const put = (list: SavePoint[], kind: SaveKind, label: string, data: PlaySnapshot): string => {
+    const newest = Math.max(0, ...list.map((s) => Date.parse(s.savedAt)));
+    const point = makeSavePoint(kind, label, fitted(data), new Date(Math.max(Date.now(), newest + 1)));
+    all = addSave(list, point);
+    saves = shown(all);
+    lastWrite = point.id;
+    writeStoredSaves(store, all as SavedGame[]);
+    return point.id;
+  };
+
   return {
     list: () => saves,
-    add(p, kind, label) {
-      saves = addSave(saves, makeSavePoint(kind, label, toSnapshot(p)));
-      writeStoredSaves(store, saves);
+    add: (p, kind, label) => void put(latest(), kind, label, toSnapshot(p)),
+    keep(data, last) {
+      let list = latest();
+      const there = list.find((s) => s.kind === "current");
+      if (there) list = there.id === last ? list.filter((s) => s !== there) : setAside(list, there);
+      return put(list, "current", "", data);
     },
-    find: (id) => (id === "last" ? latestSave(saves) : saves.find((s) => s.id === id)),
+    find: (id) => (id === "last" ? latestSave(saves.filter((s) => !isSetAside(s)), ["rest", "checkpoint", "manual"]) : saves.find((s) => s.id === id)),
   };
 }
 

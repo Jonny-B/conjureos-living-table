@@ -3,7 +3,7 @@
  */
 import { CELL_H, LINE_GAP, cssScale, normalizeText, textWidth, wrapWidth } from "./pixelFont";
 import type { TextSpeed, DialogueLine, NarrationHandle } from "./overlayTypes";
-import { el, FRAMES, deviceRatio, spriteCanvas, CARET_DOWN, ctxWidth, DIALOGUE_FONT } from "./domKit";
+import { el, secondOfDouble, FRAMES, deviceRatio, spriteCanvas, CARET_DOWN, ctxWidth, DIALOGUE_FONT } from "./domKit";
 import { PX, NARRATION_TAG_MAX, DIALOGUE_IN_MS, DIALOGUE_OUT_MS, DOCK_BOTTOM_PX, DOCK_GAP_PX } from "./overlayTheme";
 import { stripHoldMs, dialogueBoxPx } from "./overlayMath";
 import type { DialogueQueue } from "./dialogueQueue";
@@ -133,7 +133,10 @@ export function installDialogue(oc: OverlayCtx): void {
     }
     // The box itself takes a press to turn its page; this button is not that.
     for (const type of ["pointerdown", "mousedown", "click"]) b.addEventListener(type, (e) => e.stopPropagation());
-    b.addEventListener("click", () => oc.dmCancel?.());
+    // It can come up under the pointer of whoever just asked: the second click of a double click there is not a change of mind (the question is paid for).
+    b.addEventListener("click", (e) => {
+      if (!secondOfDouble(e, oc.clickBefore)) oc.dmCancel?.();
+    });
     return b;
   }
 

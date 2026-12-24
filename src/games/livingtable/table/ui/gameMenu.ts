@@ -223,6 +223,8 @@ export interface GameMenuData {
   log: readonly HudLogLine[];
   saves: readonly HudSave[];
   settings: HudSettings;
+  /** Whether the Saves tab has the debug export under the list (absent: yes). A published game does not. */
+  debugExport?: boolean;
   exportStatus?: string;
   exportCopy?: boolean;
 }
@@ -474,7 +476,7 @@ export function openGameMenu(host: HTMLElement, opts: GameMenuOptions): GameMenu
       case "log":
         return logView(kit, d.log, keep);
       case "saves":
-        return savesView(kit, d.saves, keep.sameTab ? keep.scroll : 0, { status: d.exportStatus, copy: d.exportCopy });
+        return savesView(kit, d.saves, keep.sameTab ? keep.scroll : 0, { status: d.exportStatus, copy: d.exportCopy, offered: d.debugExport });
       case "settings":
         return settingsView(kit, d.settings);
     }

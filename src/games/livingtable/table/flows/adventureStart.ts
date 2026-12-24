@@ -5,13 +5,14 @@ import { getArchetype } from "../../characters/templates";
 import { type CharacterSheet } from "../../characters/creation";
 import { BESTIARY } from "../../rules/bestiary";
 import { type StartHeroHook } from "../ui/overlay";
-import { roomsShown } from "../ui/screenHelpers";
+import { PROBLEMS_SHOWN, roomsShown } from "../ui/screenHelpers";
 import { heroPreview } from "../ui/heroPreview";
 import { openCreation } from "../ui/sheet";
 import { writeAdventure as writeAiAdventure, type AdventureWriterContext, type CompleteInput } from "../../adventures/generate";
 import { heroHook, sceneOf, startingKitFor } from "../../adventures/types";
 import { ARCHETYPE_LABEL, ROOM_CHOICES, ROOM_FLOOR, awakeHostiles, isRec, newPlay, roomLabel, type RoomChoice } from "../state";
 import { adventureAssets } from "../catalog";
+import { askFailureWords } from "../dmCore";
 import { type ArchetypeId } from "../../characters/equipmentTypes";
 import {
   TEMPLATE_FILE,
@@ -19,13 +20,18 @@ import {
   benchAdventures,
   creatorStartFor,
   kitWords,
+  offeredAdventures,
+  readAiAdventureTexts,
   registerAiAdventure,
+  withOwnId,
   startCardsFor,
   type BenchAdventure,
 } from "../adventureCatalog";
 import { adventureOf, currentLocation, newAdventurePlay, syncItems } from "../adventureRun";
 import { AI_WRITER_NOTE } from "./tableKit";
 import type { TableCtx } from "../tableCtx";
+
+const DRAFT_KEPT = "What it wrote is kept while the game is open: write the same idea again and the AI mends it instead of starting over.";
 
 export function installAdventureStart(tc: TableCtx): void {
   // ---- the adventure: the start screen, its heroes, moving between places, the story's cards ----------------------
@@ -48,6 +54,12 @@ export function installAdventureStart(tc: TableCtx): void {
     two: "The same two rooms with a goblin and a skeleton, each with its own hit points, dice and turn. No story.",
   };
 
+  /** What the writer is doing now, for a start screen opened while it works. */
+  let writing: { state: { stage: string; canCancel: boolean }; cancel: () => void } | null = null;
+
+  /** An adventure the AI wrote that did not pass the checks, with the idea it was for. It was paid for: the same idea again is mended from it. */
+  let draft: { premise: string; markdown: string } | null = null;
+
   function showStart(): void {
     tc.closeViews();
     closeScreens();
@@ -55,15 +67,18 @@ export function installAdventureStart(tc: TableCtx): void {
     if (!tc.session.atStart) tc.session.paused = true;
     tc.session.atStart = true;
     tc.startScr = tc.overlay.startScreen({
-      adventures: startCardsFor(benchAdventures()),
+      adventures: startCardsFor(offeredAdventures(roomsShown(tc.host.env))),
       // The two test rooms are for dev builds and local pages; a published game does not list them (the host decides, env.testRooms).
       sandboxes: roomsShown(tc.host.env) ? ROOM_CHOICES.map((r) => ({ id: `room:${r}`, title: roomLabel(tc.st().template, r), summary: ROOM_SUMMARY[r] })) : [],
       aiNote: AI_WRITER_NOTE,
+      ...(draft ? { premise: draft.premise } : {}),
       onPick: (id) => pickStart(id),
       onWrite: (premise) => void writeNewAdventure(premise),
       // Where the host has a main menu, the list has a way back to it.
       ...(tc.host.env.mainMenu ? { onMenu: () => tc.openMainMenu() } : {}),
     });
+    // An adventure is still being written (the list was left and opened again): it says so, and is not asked for twice.
+    if (tc.writerCtl && writing) tc.startScr.setWriting(writing.state, writing.cancel);
     tc.viewsChanged();
   }
 
@@ -81,7 +96,8 @@ export function installAdventureStart(tc: TableCtx): void {
    * The AI writer. Called only by the start screen's "Yes, write it" (the confirm is the screen's own), once per press. It asks the model through
    * the sample capability (the complex tier: a whole adventure is long; no cache, a repeat must be fresh), with the engine's
    * writeAdventure checking every answer and sending the problems back for a repair. Cancel (or leaving the tab) stops the call in flight. A
-   * finished adventure joins the start screen as "AI written" and is kept in this browser; a failure says why, in plain words, and keeps nothing.
+   * finished adventure joins the start screen as "AI written" and is kept in this browser; a failure says why, in plain words, and what it had
+   * written is kept while the window is open, for another try at the same idea.
    */
   async function writeNewAdventure(premise: string): Promise<void> {
     const screen = tc.startScr;
@@ -119,31 +135,40 @@ export function installAdventureStart(tc: TableCtx): void {
           reject(new Error(writerFailureWords(e)));
         }
       });
-    screen.setWriting({ stage: "Starting the writer", canCancel: true }, cancel);
+    const say = (stage: string): void => {
+      writing = { state: { stage, canCancel: true }, cancel };
+      if (tc.alive && tc.startScr && !ctl.signal.aborted) tc.startScr.setWriting(writing.state, cancel);
+    };
+    say("Starting the writer");
     let result: Awaited<ReturnType<typeof writeAiAdventure>>;
     try {
       result = await writeAiAdventure(complete, { premise, length: "short" }, writerContext(), {
-        onProgress: (stage) => {
-          if (tc.alive && tc.startScr && !ctl.signal.aborted) tc.startScr.setWriting({ stage, canCancel: true }, cancel);
-        },
+        onProgress: say,
+        ...(draft?.premise === premise ? { draft: draft.markdown } : {}),
       });
     } catch (e) {
       result = { ok: false, errors: [`The writer could not finish: ${writerFailureWords(e)}`] };
     }
     if (tc.writerCtl === ctl) tc.writerCtl = null;
     if (!tc.alive) return;
+    if (result.ok) draft = null;
+    else if (result.markdown?.trim()) draft = { premise, markdown: result.markdown };
+    const mendable = draft?.premise === premise;
     const now = tc.startScr;
     if (ctl.signal.aborted) {
       now?.setWriting(null);
-      now?.setNote("Stopped. Nothing was kept.");
+      now?.setNote(mendable ? `Stopped. ${DRAFT_KEPT}` : "Stopped. Nothing was kept.");
       return;
     }
     if (!result.ok) {
       now?.setWriting(null);
-      now?.setProblems([...result.errors, "Nothing was kept. You can try again, or change the idea."]);
+      // What a check found is in the file's own terms ("locations.home.spawns.x.creature"): for whoever writes adventures, not for a player.
+      const failedChecks = result.checked === true && !roomsShown(tc.host.env);
+      const why = failedChecks ? ["What the AI wrote does not fit together, so it cannot be played."] : result.errors.slice(0, PROBLEMS_SHOWN - 1);
+      now?.setProblems([...why, mendable ? DRAFT_KEPT : "Nothing was kept. You can try again, or change the idea."]);
       return;
     }
-    const entry = registerAiAdventure(result.markdown);
+    const entry = registerAiAdventure(withOwnId(result.markdown));
     if (!entry.adventure) {
       now?.setWriting(null);
       now?.setProblems([...entry.problems, "Nothing was kept. You can try again, or change the idea."]);
@@ -152,7 +177,7 @@ export function installAdventureStart(tc: TableCtx): void {
     // The new card is on the list (the AI written pill) and stays there on later visits; the start screen is built again to show it.
     if (now) {
       showStart();
-      tc.startScr?.setNote(`"${entry.title}" is ready, written by the AI. It is on the list and kept on this device.`);
+      tc.startScr?.setNote(`"${entry.title}" is ready, written by the AI. ${readAiAdventureTexts().includes(entry.source) ? "It is on the list and kept for your next visit." : "It is on the list for this visit only: this device could not keep it."}`);
     }
   }
 
@@ -163,13 +188,7 @@ export function installAdventureStart(tc: TableCtx): void {
   }
 
   /** A sample failure in plain words (raw provider text is never shown). */
-  function writerFailureWords(e: unknown): string {
-    const code = isRec(e) && typeof e.code === "string" ? e.code : "";
-    if (code === "not_granted") return "Claude has not been allowed to write for you here.";
-    if (code === "rate_limited") return "Claude needs a moment. Try again shortly.";
-    if (code === "cancelled") return "The writer was stopped.";
-    return "Claude could not answer.";
-  }
+  const writerFailureWords = (e: unknown): string => (isRec(e) && e.code === "cancelled" ? "it was stopped." : askFailureWords(e, "it"));
 
   /** After an adventure is picked: a quick start for each class that can be played (the adventure's own hook and kit for it), or the creator. */
   function showHero(entry: BenchAdventure): void {
@@ -276,9 +295,10 @@ export function installAdventureStart(tc: TableCtx): void {
   /** Anything awake and hostile where the hero has just arrived starts the fight at once; a sleeper that notices them joins it. */
   async function arrivalFight(): Promise<void> {
     // The world is locked while a story screen is up: the fight starts once it is read or clicked through.
-    await tc.overlay.whenStoryClosed();
-    if (!tc.alive) return;
+    // A save loaded meanwhile closes it too, and is not this arrival: it goes on as it was saved.
     const p = tc.st();
+    await tc.overlay.whenStoryClosed();
+    if (!tc.alive || tc.st() !== p) return;
     if (!p.round && awakeHostiles(p).length > 0) await tc.beginFight(false, []);
     await tc.afterHeroAction();
   }

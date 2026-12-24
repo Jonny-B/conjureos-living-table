@@ -429,10 +429,13 @@ export function landSwing(p: PlayState, m: Creature, sw: Swing, opts: { spend: b
   revealHero(p);
   return events;
 }
+/** Nobody hostile is here. Only a test room has Reset scene on its board while the hero stands. */
+export const nobodyToFight = (p: PlayState): string => (p.adventureId ? "There is nobody here to fight." : "Nothing left to fight. Press Reset scene to bring it back.");
+
 /** Why the hero cannot swing at this creature right now (the game's reach, sight and turn rules), or null. */
 export function heroAttackRefusal(p: PlayState, m: Creature | undefined): string | null {
   if (heroDown(p)) return DOWN_NOTE;
-  if (!m || !m.hostile) return "Nothing left to fight. Press Reset scene to bring it back.";
+  if (!m || !m.hostile) return nobodyToFight(p);
   if (!creatureInSight(p, m)) return "You do not see anything to attack.";
   const blocked = attackBlockedReason({
     round: p.round,

@@ -12,7 +12,8 @@
  * never goes on to the main menu with the old hand-drawn pictures standing in for the ones that have been converted.
  *
  * The game stands alone: nothing here leads to another app. The window is built once per visit, from the game's own
- * host (table/host/gameHost.ts), and torn down with the screen.
+ * host (table/host/gameHost.ts), and torn down with the screen. It is built again only when the game on it has to end because this
+ * device's saves turned out to be another account's (gameHost.ts onEnded).
  *
  * React owns the bar and the line; the window owns the element it is mounted into (its children are drawn by the
  * window, never by React), so that element has no React children.
@@ -81,13 +82,15 @@ export function TableScreen() {
         if (alive) setSaveLine(statusText(s)); // while the account is not known the storage's own message says saves are on this device only
       };
       offStatus = made.storage.onStatus(line);
-      const mount = (session: TableSession): void => {
+      /** Stand the window up on a session. Says whether it is up. */
+      const stand = (session: TableSession): boolean => {
         const el = stage.current;
-        if (!alive || !el) return;
+        if (!alive || !el) return false;
         // A save the window cannot stand up must not strand the screen on "loading", nor be resumed again: say so, and let Try again
         // open on the start screen with every save kept.
         try {
           win.current = mountTable(el, made.host, { session });
+          return true;
         } catch {
           made.noteMountFailed();
           win.current?.dispose();
@@ -96,8 +99,17 @@ export function TableScreen() {
           noResume.current = true;
           setSplash("gone");
           setPhase({ kind: "failed", message: MOUNT_FAILED });
-          return;
+          return false;
         }
+      };
+      // The game on screen was another account's: its window goes, and a new one opens at the main menu.
+      made.onEnded((session) => {
+        win.current?.dispose();
+        win.current = null;
+        stand(session);
+      });
+      const mount = (session: TableSession): void => {
+        if (!stand(session)) return;
         line(made.storage.status());
         setPhase({ kind: "ready" });
         // The splash stays for its minimum, then fades away.

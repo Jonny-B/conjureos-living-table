@@ -1,7 +1,9 @@
-# 0.13.0
+# 0.15.1
 
-A new adventure, The Quiet Under Blackstone, and days that pass while you sleep.
+Your games are saved to your account, and the table keeps your place.
 
-- The Quiet Under Blackstone: missing villagers, a goblin clan with a grudge, a mayor with a secret, and the dead walking on the ridge. Three acts and four endings, for levels 1 to 3.
-- Time passes in Blackstone. Each time you make camp and sleep a new day begins, and what you have not stopped carries on without you.
-- The Journal shows the day for adventures that keep time.
+- Games are saved to your ConjureOS account and come with you to another device. Each person sees only their own. A game your account does not have yet is also kept in your ConjureOS files.
+- The game keeps your place after every turn. If it is closed before the dungeon master answers, it says so, and one press asks the same question again.
+- What asks the AI is marked before you pick it, and an answer you paid for is not asked twice.
+- Load last save after a fall goes back to the save you chose. Load and Settings open from the menu while a story is being told.
+- On a phone, a long press opens the menu, and loading a game no longer puts a note over your hero.

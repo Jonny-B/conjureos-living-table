@@ -373,6 +373,8 @@ export function installStory(oc: OverlayCtx): void {
 
   function onKey(e: KeyboardEvent): void {
     if (!flow.isOpen()) return;
+    // A menu opened over the story has the keys: Escape there closes the menu, not a page nobody can see.
+    if (layer.ownerDocument.querySelector("[data-game-menu], [data-ltm-menu]")) return;
     // The browser's own shortcuts (copy, reload, zoom) are left alone; everything else is the story's.
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     e.stopImmediatePropagation();

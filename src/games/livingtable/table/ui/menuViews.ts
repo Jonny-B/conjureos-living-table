@@ -225,7 +225,7 @@ export function logView(kit: ViewKit, log: readonly HudLogLine[], keep: { sameTa
 }
 
 /** The save points, each with a Load button (greyed where it cannot be loaded), or the empty-state line; under them the export row. */
-export function savesView(kit: ViewKit, saves: readonly HudSave[], prevScroll: number, exp: { status?: string; copy?: boolean }): HTMLElement {
+export function savesView(kit: ViewKit, saves: readonly HudSave[], prevScroll: number, exp: { status?: string; copy?: boolean; offered?: boolean }): HTMLElement {
   const pixel = kit.style() === "pixel";
   const wrap = el("div", "lto-hud-savesview");
   wrap.dataset.hudSavesView = "";
@@ -233,7 +233,7 @@ export function savesView(kit: ViewKit, saves: readonly HudSave[], prevScroll: n
   list.dataset.tab = "saves";
   if (saves.length === 0) {
     const row = el("div", "lto-hud-logrow");
-    row.append(kit.text("No saves yet. Rest to save, and every scene start is a checkpoint.", "line", 18));
+    row.append(kit.text("No saves yet. The game keeps your place as you play. A rest and every new place add a save to go back to.", "line", 18));
     list.append(row);
   }
   // Under SAVES_NARROW_PX the Load button goes under the save's words (they would crowd it) and the words take the whole row.
@@ -261,6 +261,10 @@ export function savesView(kit: ViewKit, saves: readonly HudSave[], prevScroll: n
     list.append(row);
   }
   wrap.append(list);
+  queueMicrotask(() => {
+    list.scrollTop = prevScroll;
+  });
+  if (exp.offered === false) return wrap;
   // The debug export: everything about this adventure in one file, for finding what went wrong.
   const foot = el("div", "lto-hud-exportrow");
   foot.dataset.hudExportRow = "";
@@ -293,9 +297,6 @@ export function savesView(kit: ViewKit, saves: readonly HudSave[], prevScroll: n
   status.hidden = !exp.status;
   if (exp.status) status.append(kit.text(exp.status, "line", 18));
   wrap.append(status);
-  queueMicrotask(() => {
-    list.scrollTop = prevScroll;
-  });
   return wrap;
 }
 

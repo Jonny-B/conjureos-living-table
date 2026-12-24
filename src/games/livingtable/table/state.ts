@@ -199,6 +199,8 @@ export type SavedCreature = Omit<Creature, "actor">;
 export type PlayBody = BodyState & { token: TileId };
 
 export interface PlayState {
+  /** Which game this is, from its start on and in every save of it. A save from before this was kept has none. */
+  gameId?: string;
   template: TemplateGenre;
   archetypeId: ArchetypeId;
   floorId: TileId;
@@ -245,7 +247,7 @@ export interface PlayState {
   dmMemory: string[];
   /** The last exchanges with the DM, oldest first, refusals included (so it stays honest). */
   dmRecent: { who: "player" | "dm"; text: string }[];
-  /** The DM's suggested next moves from its last answer (at most 4); empty when there are none. Never saved: it clears when the hero moves, acts or the next answer comes. */
+  /** The DM's suggested next moves from its last answer (at most 4); empty when there are none. It clears when the hero moves, acts or the next answer comes. */
   options: DmOption[];
   /** Healing potions the DM has handed out this scene (capped at DM_POTION_CAP). */
   potionsGranted: number;
@@ -328,6 +330,7 @@ export function basePlay(template: TemplateGenre, archetypeId: ArchetypeId, floo
   const fresh = start ?? freshHero(archetypeId);
   const hero = keepGearOf ? { ...fresh, equipment: keepGearOf.equipment, bag: keepGearOf.bag } : fresh;
   const p: PlayState = {
+    gameId: `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
     template,
     archetypeId,
     floorId,

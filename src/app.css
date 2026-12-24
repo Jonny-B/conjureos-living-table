@@ -174,9 +174,6 @@ body {
 .lt-app-save {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .lt-app-version {

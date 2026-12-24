@@ -115,7 +115,7 @@ export const specs = [
         for (const want of ["look", "search", "hide", "sneak", "ask"]) assert.ok(ids.includes(want), `${style}: the floor menu has ${want} (${ids.join(", ")})`);
         for (const r of m.rows) assert.doesNotMatch(r.label, /Anyone can|passive Perception|Cunning/i, `${style}: ${r.id}: ${r.label}`);
         assert.doesNotMatch(m.text, /Anyone can/i, `${style}: no menu text says "Anyone can"`);
-        assert.equal(row(m, "look").label, "Look closer", `${style}: Look closer has no line under it`);
+        assert.equal(row(m, "look").label, "Look closer, answered by AI", `${style}: Look closer has no line under it, only the AI mark`);
         assert.match(row(m, "hide").label, /^Hide, Stealth [+-]\d+$/, `${style}: Hide shows its plain number`);
         assert.match(row(m, "search").label, /^Search, (Perception|Investigation) [+-]\d+/, `${style}: Search shows its plain number`);
         if (style === "pixel") {
@@ -284,7 +284,7 @@ export const specs = [
       await d.dismissDialogue().catch(() => {});
       const body = (id, x, y) => ({ id, name: "Rat", at: { x, y }, items: [], looted: false, harvested: false, beast: true, engineLootRolled: true, token: "token_rat" });
       // Every copy of the game on the server has them, so Continue finds them whichever copy it opens.
-      for (const save of g.platform.saves.values()) save.payload.data.bodies = [body("rat_body_1", 4, 5), body("rat_body_2", 5, 6)];
+      for (const save of g.platform.saves.values()) if (save.payload?.data) save.payload.data.bodies = [body("rat_body_1", 4, 5), body("rat_body_2", 5, 6)];
       // The device forgets what it kept, so the game comes back from the server copies and nothing else.
       await g.page.evaluate(() => {
         try {
@@ -424,6 +424,7 @@ specs.push(
       await d.rest();
       await d.dismissDialogue().catch(() => {});
       for (const save of g.platform.saves.values()) {
+        if (!save.payload?.data) continue; // the account's own tag is no save
         save.payload.data.hero.currentHp = 3;
         save.payload.data.potions = Math.max(1, save.payload.data.potions ?? 0);
       }

@@ -2,7 +2,7 @@
  * The start screen: adventure cards, test rooms and the AI adventure writer card.
  */
 import type { StartScreenOptions, StartScreen, StartWriting, StartRoom } from "./overlayTypes";
-import { el, spriteCanvas } from "./domKit";
+import { el, secondOfDouble, spriteCanvas } from "./domKit";
 import { PX } from "./overlayTheme";
 import type { WriteStage, StartCard, WriteEvent } from "./screenHelpers";
 import { startCards, startRooms, PREMISE_MAX, premiseReady, cardBadge, excerpt, problemLines, writingLine, nextWriteStage, tidy } from "./screenHelpers";
@@ -25,6 +25,7 @@ export function installStartScreen(oc: OverlayCtx): void {
     const ta = el("textarea", "lto-ta");
     ta.rows = 4;
     ta.maxLength = PREMISE_MAX;
+    ta.value = sopts.premise ?? "";
     ta.placeholder = "A haunted lighthouse and a missing keeper...";
     ta.dataset.scrKey = "premise";
     ta.dataset.ltoPremise = "";
@@ -101,7 +102,7 @@ export function installStartScreen(oc: OverlayCtx): void {
       const badge = cardBadge(c.author);
       const name = [c.title, badge].filter(Boolean).join(", ");
       if (playable) {
-        node.setAttribute("aria-label", `${name}. ${c.summary}`);
+        node.setAttribute("aria-label", `${name}. ${excerpt(c.summary)}`);
         node.addEventListener("click", () => {
           if (!busy()) sopts.onPick(c.id);
         });
@@ -226,14 +227,17 @@ export function installStartScreen(oc: OverlayCtx): void {
       } else if (stage === "confirm") {
         const yes = oc.sbtn(row, "Yes, write it", "yes", true);
         yes.dataset.ltoYes = "";
-        yes.addEventListener("click", () => step("yes"));
+        yes.addEventListener("click", (e) => {
+          if (!secondOfDouble(e, oc.clickBefore)) step("yes");
+        });
         oc.sbtn(row, "Not yet", "back").addEventListener("click", () => step("back"));
       } else if (writing?.canCancel) {
         const cancel = oc.sbtn(row, "Cancel", "cancel");
         cancel.dataset.ltoCancel = "";
         cancel.disabled = cancelling;
-        cancel.addEventListener("click", () => {
-          if (cancelling) return;
+        cancel.addEventListener("click", (e) => {
+          // The second click of "Yes, write it" lands here: it would stop, and lose, what the first one just paid for.
+          if (cancelling || secondOfDouble(e, oc.clickBefore)) return;
           cancelling = true;
           s.rebuild();
           cancelFn?.();

@@ -35,6 +35,11 @@ export function deviceRatio(): number {
   return typeof window !== "undefined" && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
 }
 
+/** True where the player's pointer is a finger, read each time (a mouse can be plugged in). */
+export function touchPointer(): boolean {
+  return typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+}
+
 let measureCtx: CanvasRenderingContext2D | null | undefined;
 
 /** Width of a line of serif text, for sizing an SVG numeral. Falls back to a rough estimate when there is no canvas. */
@@ -146,3 +151,23 @@ export function spriteCanvas(rows: readonly string[], colors: Record<string, str
 }
 
 export const CARET_DOWN = ["ooooooooo", "oCCCCCCCo", ".oCCCCCo.", "..oCCCo..", "...oCo...", "....o...."];
+
+/** A click: where on the page, and when. */
+export interface ClickSpot {
+  x: number;
+  y: number;
+  at: number;
+}
+
+/** Two clicks this close in time and place are one double click. */
+const DOUBLE_MS = 400;
+const DOUBLE_PX = 24;
+
+/**
+ * Whether a click is the second half of a double click whose first half (`before`, the click just before it) brought the button up under the
+ * pointer. A press anywhere else, however quick, is meant. A finger's double tap has no click count in every browser, so place and time decide too.
+ */
+export function secondOfDouble(e: Pick<MouseEvent, "detail" | "clientX" | "clientY">, before: ClickSpot | null): boolean {
+  if (e.detail > 1) return true;
+  return before !== null && performance.now() - before.at < DOUBLE_MS && Math.hypot(e.clientX - before.x, e.clientY - before.y) < DOUBLE_PX;
+}

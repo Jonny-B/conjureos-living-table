@@ -57,6 +57,7 @@ import { installLoot } from "./flows/loot";
 import { installTurns } from "./flows/turns";
 import { installDmFlow } from "./flows/dmFlow";
 import { installDmReply } from "./flows/dmReply";
+import { installKeepPlace } from "./flows/keepPlace";
 import { installMenuFlow } from "./flows/menuFlow";
 import { installManeuvers } from "./flows/maneuvers";
 import { installExportFlow } from "./flows/exportFlow";
@@ -86,6 +87,14 @@ export interface TableSession {
    * while it does not know whose they are) sets it.
    */
   continueId?: string | null;
+  /** Where the running game was last written to the book (or loaded from): the scene it is of, the save's id, and what was written. Null for a scene that has not been. */
+  kept?: { play: PlayState; id: string; text: string } | null;
+  /** Why Continue is off, when that is more than there being no game yet (the saves are still on their way, nobody is signed in). */
+  continueOff?: string | null;
+  /** What the next main menu to open says, once: why there is no game on the table any more. */
+  notice?: string | null;
+  /** Called by the host after it changed `saves`, `continueId` or `continueOff` (saves that came in late); an open main menu redraws its Continue. */
+  onSaves?: () => void;
 }
 
 /** A new session. The saves are read from the host's storage now, once, as the bench read them once per page load. */
@@ -153,7 +162,7 @@ export function mountTable(el: HTMLElement, host: TableHost, opts: TableOptions 
   const unbinds: Array<() => void> = [bindCatalog(host.art), bindAdventures(host), bindFightEnv(host.env)];
   if (opts.bindCast !== false) unbinds.push(bindCastSource(() => host.art.cast()?.data ?? null));
   const carry = (from: PlayState | null, to: PlayState, why: string): void => carryJournals(from, to, why, session.log);
-  const addSavePoint = (p: PlayState, kind: SaveKind, label: string): void => session.saves.add(p, kind, label);
+  const addSavePoint = (p: PlayState, kind: Exclude<SaveKind, "current">, label: string): void => session.saves.add(p, kind, label);
   const artSize = (template: TemplateGenre): number => spriteSizeOf(host.art.render(template));
   /** The on-screen text treatment, the roll-my-own-dice choice and the dice skin: the host keeps them, applySettings() reads them again. */
   tc.textStyle = host.settings.get().textStyle;
@@ -286,6 +295,7 @@ export function mountTable(el: HTMLElement, host: TableHost, opts: TableOptions 
   installTurns(tc);
   installDmFlow(tc);
   installDmReply(tc);
+  installKeepPlace(tc);
   installMenuFlow(tc);
   installManeuvers(tc);
   installExportFlow(tc);
@@ -374,10 +384,20 @@ export function mountTable(el: HTMLElement, host: TableHost, opts: TableOptions 
     return { levels: Array.from(visibilityStates(heroSees(p), p.explored)), monsterInSight: seen.length > 0, creaturesInSight: seen };
   };
 
+  // Leaving without a word (the page is hidden, the app's window is closed) keeps the place too.
+  const onHide = (): void => {
+    if (document.visibilityState === "hidden") tc.keepPlaceNow();
+  };
+  document.addEventListener("visibilitychange", onHide);
+  window.addEventListener("pagehide", tc.keepPlaceNow);
+
   let disposed = false;
   function dispose(): void {
     if (disposed) return;
     disposed = true;
+    tc.keepPlaceNow();
+    document.removeEventListener("visibilitychange", onHide);
+    window.removeEventListener("pagehide", tc.keepPlaceNow);
     tc.alive = false;
     tc.dmCtl?.abort();
     // The AI writer is a long call and its Cancel button goes with the window: leaving stops it.

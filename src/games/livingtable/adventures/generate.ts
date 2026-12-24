@@ -51,7 +51,8 @@ export type CompleteInput = string | { role: "user" | "assistant"; content: stri
 
 export type WriteAdventureResult =
   | { ok: true; adventure: Adventure; markdown: string; repairs: number; warnings: string[] }
-  | { ok: false; errors: string[]; markdown?: string };
+  /** `checked`: it was written, and `errors` is what the checks found in it. */
+  | { ok: false; errors: string[]; markdown?: string; checked?: true };
 
 /**
  * Plain words for the button that starts the AI writer. Neutral on purpose: no
@@ -255,13 +256,14 @@ function check(markdown: string, ctx: AdventureWriterContext): { adventure?: Adv
 /**
  * Ask the AI to write an adventure, check it, and repair it until it passes
  * or the repairs run out. Never throws: a failure to reach the writer comes
- * back as `{ ok: false }` with a plain-words error.
+ * back as `{ ok: false }` with a plain-words error (and the last file it wrote,
+ * which a later call can take up as `opts.draft`).
  */
 export async function writeAdventure(
   complete: (input: CompleteInput) => Promise<string>,
   req: AdventureRequest,
   ctx: AdventureWriterContext,
-  opts: { maxRepairs?: number; onProgress?: (stage: string) => void } = {},
+  opts: { maxRepairs?: number; onProgress?: (stage: string) => void; /** What an earlier try at the same idea wrote and could not get right: it is mended instead of written again. */ draft?: string } = {},
 ): Promise<WriteAdventureResult> {
   const progress = (stage: string) => {
     try {
@@ -279,9 +281,15 @@ export async function writeAdventure(
   let markdown: string | undefined;
   let input: CompleteInput = prompt;
   let repairs = 0;
+  if (opts.draft?.trim()) {
+    markdown = opts.draft;
+    const was = check(markdown, ctx);
+    if (was.adventure) return { ok: true, adventure: was.adventure, markdown, repairs, warnings: was.warnings };
+    input = [prompt, "", "You have written this adventure once already:", "", markdown.trim(), "", repairRequest(was.problems)].join("\n");
+  }
 
   for (;;) {
-    progress(repairs === 0 ? "Writing the adventure" : `Rewriting the adventure to fix problems (repair ${repairs} of ${maxRepairs})`);
+    progress(repairs === 0 ? (markdown ? "Mending the adventure it wrote" : "Writing the adventure") : `Rewriting the adventure to fix problems (repair ${repairs} of ${maxRepairs})`);
     let reply: string;
     try {
       reply = await complete(input);
@@ -299,7 +307,7 @@ export async function writeAdventure(
     }
     if (repairs >= maxRepairs) {
       progress("The adventure did not pass the checks");
-      return { ok: false, errors: checked.problems, markdown };
+      return { ok: false, errors: checked.problems, markdown, checked: true };
     }
     repairs += 1;
     input = [

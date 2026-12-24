@@ -107,9 +107,9 @@ export function createHud(
     const w = root.clientWidth || 300;
     return layout() === "stacked" ? Math.floor((w - 8) / 2) : w;
   };
-  /** The room inside the status panel's frame (5 px a side thin, 10 thick) and padding (8 a side condensed, 10 otherwise). */
+  /** The room inside the status panel's frame (5 px a side thin, 10 thick) and padding (6 a side condensed, 10 otherwise). */
   const panelInner = (): number => {
-    const pad = condensed() ? 16 : 20;
+    const pad = condensed() ? 12 : 20;
     // As laid out now (its width does not depend on what is inside), else worked out from the column and the frame.
     if (panel.clientWidth > 0) return panel.clientWidth - pad;
     return condensed() ? colWidth() - 10 - pad : colWidth() - 20 - pad;

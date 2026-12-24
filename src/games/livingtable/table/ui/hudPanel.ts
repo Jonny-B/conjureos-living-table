@@ -17,8 +17,8 @@ export function installHudPanel(hc: HudCtx): void {
    * The panel's title. The condensed one is the short title; the words a screen reader (and a test) read stay the whole title.
    */
   function titleNode(s: HudState, small: boolean): HTMLElement {
-    if (!small || !s.shortTitle || s.shortTitle === s.title) return hc.text(s.title, "title", small ? -18 : 0);
-    const node = hc.text(s.shortTitle, "title", -18);
+    if (!small || !s.shortTitle || s.shortTitle === s.title) return hc.text(s.title, "title", small ? -22 : 0);
+    const node = hc.text(s.shortTitle, "title", -22);
     if (hc.isPixel()) {
       const words = node.querySelector(".lto-sr");
       if (words) words.textContent = s.title;
@@ -62,14 +62,14 @@ export function installHudPanel(hc: HudCtx): void {
     hc.panel.replaceChildren();
     if (small) hc.panel.dataset.condensed = "true";
     else delete hc.panel.dataset.condensed;
-    // The condensed panel keeps its title on ONE line: the short one, and a width that the thin frame and padding leave (18 px more).
+    // The condensed panel keeps its title on ONE line: the short one, and a width that the thin frame and padding leave (22 px more, which "Hold a square to talk or act" needs on a 320 px phone).
     hc.panel.append(titleNode(s, small));
     // The small-screen look keeps the title, the lines marked short and the bars: no location, hint or armour class line.
     const shown = small ? (s.short ?? []) : s.lines;
     if (shown.length) {
       const lines = el("div", "lto-hud-lines");
       lines.dataset.hudLines = "";
-      for (const l of shown) lines.append(hc.text(l, "line", small ? -18 : 0));
+      for (const l of shown) lines.append(hc.text(l, "line", small ? -22 : 0));
       hc.panel.append(lines);
     }
     if (s.bars.length) {
@@ -104,21 +104,26 @@ export function installHudPanel(hc: HudCtx): void {
   // ---- the DM's suggested next moves
 
   /** The width, in CSS px, a suggestion button's label has: the column, less the frame, the padding, the key and the gap. */
-  function optionRoom(columns: 1 | 2, key: string): number {
+  function optionRoom(columns: 1 | 2, key: string, ai: boolean): number {
     const rootW = hc.layout() === "stacked" ? hc.colWidth() : hc.root.clientWidth || 300;
     const col = columns === 2 ? (rootW - 6) / 2 : rootW;
     // A touch screen has no keyboard: the key's hint (and its gap) is not drawn, so the words get that room.
     const keyRoom = hc.coarse() ? 0 : textWidth(key, "bold") * 2 + 8;
+    // The AI mark: its letters, its frame and padding (6 px a side), and the gap.
+    const aiRoom = ai ? textWidth("AI") * 2 + 20 : 0;
     // The frame (5 px a side) and the padding (6 px a side on a phone, 10 otherwise).
-    return Math.max(40, col - (hc.condensed() ? 22 : 30) - keyRoom - 2);
+    return Math.max(40, col - (hc.condensed() ? 22 : 30) - keyRoom - aiRoom - 2);
   }
 
   function drawNext(s: HudState): void {
     const choices = [
-      ...(s.options ?? []).map((o) => ({ id: o.id, label: o.label, key: o.key, enabled: true })),
-      ...s.actions.filter((a) => !a.hidden && a.kind === "suggestion").map((a) => ({ id: a.id, label: a.label, key: a.key, enabled: a.enabled })),
+      ...(s.options ?? []).map((o) => ({ id: o.id, label: o.label, key: o.key, enabled: true, ai: o.ai })),
+      ...s.actions.filter((a) => !a.hidden && a.kind === "suggestion").map((a) => ({ id: a.id, label: a.label, key: a.key, enabled: a.enabled, ai: false })),
     ];
-    const { columns, items } = optionsLayout(choices);
+    const { columns: short, items } = optionsLayout(choices);
+    const linesOf = (o: (typeof items)[number], cols: 1 | 2): string[] => wrapClamp(o.label, wrapWidth(optionRoom(cols, o.key, o.ai === true), 2, deviceRatio()), 2);
+    // Two columns only where every move can be read whole beside its AI mark; else each gets the full width.
+    const columns = short === 2 && items.some((o) => linesOf(o, 2).join(" ") !== o.label) ? 1 : short;
     hc.nextLabel.replaceChildren();
     hc.nextList.replaceChildren();
     hc.next.hidden = items.length === 0;
@@ -132,13 +137,13 @@ export function installHudPanel(hc: HudCtx): void {
       btn.dataset.option = o.id;
       btn.dataset.key = o.key;
       btn.disabled = !o.enabled;
-      btn.setAttribute("aria-label", `${o.full} (${o.key})`);
+      btn.setAttribute("aria-label", `${o.full} (${o.key})${o.ai ? ", answered by AI" : ""}`);
       if (o.full !== o.label) btn.title = o.full;
       const label = el("span", "lto-hud-opt-label");
       if (hc.isPixel()) {
         btn.classList.add("lto-fr", "fs1", "fr-gold");
         // Wrapped and cut to two lines here, since a canvas cannot wrap itself.
-        const lines = wrapClamp(o.label, wrapWidth(optionRoom(columns, o.key), 2, deviceRatio()), 2);
+        const lines = linesOf(o, columns);
         label.append(hc.px(lines.join("\n"), { scale: 2, color: PX.ink, outline: PX.dark }));
         if (!hc.coarse()) btn.append(hc.px(o.key, { scale: 2, weight: "bold", color: PX.gold, outline: PX.dark }));
         btn.append(label);
@@ -146,6 +151,13 @@ export function installHudPanel(hc: HudCtx): void {
         label.textContent = o.label;
         if (!hc.coarse()) btn.append(el("span", "lto-hud-key", o.key));
         btn.append(label);
+      }
+      if (o.ai) {
+        const chip = el("span", "lto-ai-mark");
+        chip.setAttribute("aria-hidden", "true");
+        if (hc.isPixel()) chip.append(hc.px("AI", { scale: 2, color: PX.muted, outline: PX.dark }));
+        else chip.textContent = "AI";
+        btn.append(chip);
       }
       btn.onclick = () => hc.onAction(o.id);
       hc.nextList.append(btn);

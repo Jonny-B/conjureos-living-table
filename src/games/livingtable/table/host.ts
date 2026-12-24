@@ -174,6 +174,8 @@ export interface TableStorage {
   saves: { read(scope: string): string | null; write(scope: string, text: string): void };
   /** The adventures the player has written with the DM, as their Markdown texts. */
   aiAdventures: { read(): string[]; write(texts: string[]): void };
+  /** Send what the storage was holding back a moment for its server (the running game), now: the player is leaving (`leaving`), or paid for the last turn. */
+  saveNow?(leaving?: boolean): void;
 }
 
 // ---- files ------------------------------------------------------------------
@@ -253,7 +255,7 @@ export interface TableEnv {
   address(): string;
   /** Whether #sandbox in the address starts a sandbox room. Bench: true. Game: false. */
   sandboxRooms: boolean;
-  /** Whether the start screen lists the two test rooms. Absent means yes (the bench host and the memory host leave it out). Game: dev builds and local pages only. */
+  /** Whether the start screen lists the two test rooms and the template adventure, and the Saves tab the debug export. Absent means yes (the bench host and the memory host leave it out). Game: dev builds and local pages only. */
   testRooms?: boolean;
   /** Whether the window opens on the main menu (and the adventure list has a way back to it). Absent: it opens on the adventure list, as the bench does. Game: true. */
   mainMenu?: boolean;

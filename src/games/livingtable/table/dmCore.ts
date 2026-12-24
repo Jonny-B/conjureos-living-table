@@ -226,6 +226,8 @@ export interface DmOption {
   label: string;
   say: string;
   act?: DmOptionAct;
+  /** The question itself, when the game offers one again (a look at a square, words said to one person). Never the DM's: its validator does not read it. */
+  ask?: DmAsk;
 }
 
 export interface DmBranch {
@@ -1133,6 +1135,67 @@ function validateCheck(c: unknown, ctx: DmValidationContext, errors: string[]): 
   return check;
 }
 
+/** Words cut to a limit at a space, with two dots; null when there are none. */
+function cutTo(v: unknown, max: number): string | null {
+  const s = typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim() : "";
+  if (s.length <= max) return s || null;
+  const head = s.slice(0, max - 2);
+  const space = head.lastIndexOf(" ");
+  return `${(space > max / 2 ? head.slice(0, space) : head).trimEnd()}..`;
+}
+
+/**
+ * An answer whose only slips are in its words is mended here instead of being sent back: a repair is a second paid call with the whole prompt, and
+ * a second slip would lose the answer. Mended are texts that are too long, and the parts the game can do without (a suggested move, a fact to
+ * remember, who speaks, what a check is called). What the rules read (kinds, ids, dice, difficulties, squares, magic gear) is never touched.
+ */
+export function tidyDmReply(raw: unknown, ctx: DmValidationContext): unknown {
+  if (!isRec(raw)) return raw;
+  const options = (v: unknown): unknown => {
+    if (!Array.isArray(v)) return undefined;
+    return v.flatMap((o) => {
+      if (!isRec(o)) return [];
+      const label = cutTo(o.label, DM_LIMITS.maxOptionLabel);
+      const say = cutTo(o.say, DM_LIMITS.maxOptionSay);
+      if (label === null || say === null || magicGearIn(String(o.label), true) || magicGearIn(String(o.say), true)) return [];
+      const act = typeof o.act === "string" && (DM_OPTION_ACTS as readonly string[]).includes(o.act) ? { act: o.act } : {};
+      return [{ label, say, ...act }];
+    });
+  };
+  const TEXTS: readonly [string, number][] = [["item", DM_LIMITS.maxItemChars], ["desc", DM_LIMITS.maxDescChars], ["useSay", DM_LIMITS.maxUseSayChars], ["label", DM_LIMITS.maxLabelChars], ["secret", DM_LIMITS.maxSecretChars], ["why", DM_LIMITS.maxWhyChars]];
+  const effects = (v: unknown): unknown => {
+    if (!Array.isArray(v)) return v;
+    return v.map((e) => {
+      if (!isRec(e)) return e;
+      const out: Rec = { ...e };
+      for (const [field, max] of TEXTS) if (typeof out[field] === "string" && (out[field] as string).trim().length > max && !magicGearIn(out[field] as string)) out[field] = cutTo(out[field], max);
+      if (out.type === "give" && out.usable !== true) delete out.useSay;
+      if (out.type === "harm" && cutTo(out.why, DM_LIMITS.maxWhyChars) === null) out.why = "a mishap";
+      return out;
+    });
+  };
+  const out: Rec = { ...raw, effects: effects(raw.effects), options: options(raw.options) };
+  const speaker = cutTo(raw.speaker, DM_LIMITS.maxSpeakerChars);
+  if (speaker === null) delete out.speaker;
+  else out.speaker = speaker;
+  const facts = Array.isArray(raw.remember) ? raw.remember.flatMap((f) => cutTo(f, DM_LIMITS.maxRememberChars) ?? []).slice(0, DM_LIMITS.maxRemember) : [];
+  if (facts.length > 0) out.remember = facts;
+  else delete out.remember;
+  if (!ctx.adventure) delete out.talkedTo;
+  if (isRec(raw.check)) {
+    const c = raw.check;
+    const branch = (b: unknown): unknown => (isRec(b) ? { ...b, effects: effects(b.effects), options: options(b.options) } : b);
+    const contest = isRec(c.contest) ? c.contest.skill : undefined;
+    out.check = {
+      ...c,
+      why: cutTo(c.why, DM_LIMITS.maxWhyChars) ?? cutTo(c.skill ?? contest ?? c.ability, DM_LIMITS.maxWhyChars) ?? "the attempt",
+      success: branch(c.success),
+      failure: branch(c.failure),
+    };
+  }
+  return out;
+}
+
 /**
  * Validate one parsed DM answer against the room. Collects EVERY problem (the
  * list goes back to the model for its one repair round), and builds the reply
@@ -1202,6 +1265,17 @@ export function validateDmReply(raw: unknown, ctx: DmValidationContext): { ok: t
   if (options) reply.options = options;
   if (talkedTo !== undefined) reply.talkedTo = talkedTo;
   return { ok: true, reply };
+}
+
+/** The model's text as a checked answer: read, its words mended (tidyDmReply), then judged against the room. */
+export function readDmReply(text: string, ctx: DmValidationContext): { ok: true; reply: DmReply } | { ok: false; errors: string[] } {
+  let parsed: unknown;
+  try {
+    parsed = parseDmText(text);
+  } catch (e) {
+    return { ok: false, errors: [e instanceof Error ? e.message : "the answer was not JSON"] };
+  }
+  return validateDmReply(tidyDmReply(parsed, ctx), ctx);
 }
 
 /** The validation context a DmSceneView implies (the integration lane may use it as is). */
@@ -1529,13 +1603,46 @@ export type DmOutcome = { ok: true; reply: DmReply; raw: string } | { ok: false;
 
 const GENERIC_FAIL = "The DM could not answer. Try again.";
 
-/** Short player-facing words for a sample error; raw provider text is never shown. */
+/**
+ * What ConjureOS itself said to the person, when a refusal is about their account or their own choice (not allowed, nothing left, this app's
+ * limit): its sentence says what happened and where to change it, so it is passed on. Null for anything that does not read as a plain sentence.
+ */
+function platformWords(e: unknown): string | null {
+  const said = errorText(e);
+  return /^[A-Z][^{}<>\\]{8,280}[.!]$/.test(said) ? `ConjureOS says: ${said}` : null;
+}
+
+/** Why an ask of the AI came to nothing, in words for the player; `who` is who was asked ("The DM", "The writer"). Raw provider text is never shown. */
+export function askFailureWords(e: unknown, who = "The DM"): string {
+  switch (isRec(e) && typeof e.code === "string" ? e.code : "") {
+    case "not_granted": {
+      // A no holds until the app is opened again; then ConjureOS asks again.
+      const said = platformWords(e);
+      return said ? `${said} It asks again when you close the game and open it again.` : `${who} needs your permission to use AI.`;
+    }
+    case "out_of_credits":
+      return platformWords(e) ?? `${who} cannot answer: your AI use in ConjureOS has run out.`;
+    case "app_budget":
+      return platformWords(e) ?? `${who} cannot answer: this app has reached the limit set for it in ConjureOS.`;
+    case "rate_limited":
+      return `${who} needs a moment. Try again shortly.`;
+    case "not_foreground":
+      return `${who} did not get the question, because this window was not in view. Ask again.`;
+    case "timeout":
+      return `${who} took too long to answer, so nothing changed. Try again.`;
+    case "offline":
+      return `${who} could not be reached, so nothing changed. You seem to be offline: ask again when the connection is back.`;
+    case "busy":
+      return "The AI is still busy with the last thing you asked for. Try again when it is done.";
+    case "cancelled":
+      return `${who} was interrupted.`;
+    default:
+      return `${who} could not answer. Try again.`;
+  }
+}
+
 function failFor(e: unknown): { ok: false; code: string; message: string } {
-  const code = isRec(e) && typeof e.code === "string" ? e.code : "upstream_error";
-  if (code === "not_granted") return { ok: false, code, message: "The DM needs your permission to use Claude." };
-  if (code === "rate_limited") return { ok: false, code, message: "The DM needs a moment. Try again shortly." };
-  if (code === "cancelled") return { ok: false, code, message: "The DM was interrupted." };
-  return { ok: false, code, message: GENERIC_FAIL };
+  return { ok: false, code: isRec(e) && typeof e.code === "string" ? e.code : "upstream_error", message: askFailureWords(e) };
 }
 
 function repairMessage(problems: string[], truncated: boolean): string {
@@ -1635,15 +1742,6 @@ export async function askDm(
     return { text: res.text, truncated: res.truncated === true };
   };
 
-  const judge = (text: string): { ok: true; reply: DmReply } | { ok: false; errors: string[] } => {
-    let parsed: unknown;
-    try {
-      parsed = parseDmText(text);
-    } catch (e) {
-      return { ok: false, errors: [e instanceof Error ? e.message : "the answer was not JSON"] };
-    }
-    return validateDmReply(parsed, ctx);
-  };
 
   let first: { text: string; truncated: boolean };
   try {
@@ -1652,7 +1750,7 @@ export async function askDm(
     return failed(e);
   }
   if (signal?.aborted) return finish(failFor({ code: "cancelled" }), "cancelled", "cancelled");
-  const v1 = judge(first.text);
+  const v1 = readDmReply(first.text, ctx);
   if (v1.ok) return finish({ ok: true, reply: v1.reply, raw: first.text }, "ok");
   errors.push(...v1.errors);
 
@@ -1667,7 +1765,7 @@ export async function askDm(
     return failed(e);
   }
   if (signal?.aborted) return finish(failFor({ code: "cancelled" }), "cancelled", "cancelled");
-  const v2 = judge(second.text);
+  const v2 = readDmReply(second.text, ctx);
   if (v2.ok) return finish({ ok: true, reply: v2.reply, raw: second.text }, "ok", "repaired");
   errors.push(...v2.errors);
   return finish({ ok: false, code: "invalid_reply", message: GENERIC_FAIL }, "invalid", "invalid_reply");

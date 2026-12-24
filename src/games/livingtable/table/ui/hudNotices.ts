@@ -2,7 +2,7 @@
  * The HUD's notices: small notes under the drawer buttons that fade.
  */
 import { el } from "./domKit";
-import { NOTICE_OUT_MS, NOTICE_MS, noticeOverflow } from "./hudHelpers";
+import { NOTICE_OUT_MS, NOTICE_MS, noticeOverflow, noticesFloat } from "./hudHelpers";
 import type { HudCtx } from "./hudCtx";
 
   // ---- notices: small notes that fade (loot, mostly)
@@ -53,9 +53,9 @@ export function installHudNotices(hc: HudCtx): void {
     }, NOTICE_MS);
   }
 
-  function noticeNow(words: string, tone: "good" | "bad" | "plain" = "plain"): void {
+  function noticeNow(words: string, tone: "good" | "bad" | "plain" = "plain", beside = false): void {
     const said = words.replace(/\s+/g, " ").trim();
-    if (hc.destroyed || !said) return;
+    if (hc.destroyed || !said || (beside && noticesFloat(hc.layout()))) return;
     const again = notices.find((n) => n.text === said && n.tone === tone);
     if (again) {
       // The same note again: keep the one showing and give it a fresh stay (a fade already running is stopped).

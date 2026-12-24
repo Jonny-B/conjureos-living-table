@@ -62,6 +62,24 @@ async function deltaOf(g, stat) {
 
 export const specs = [
   {
+    name: "a story card is up: the page bar's Menu, then Load and Settings, open over it, and the card is still there afterwards",
+    async run({ newGame, assert }) {
+      const g = await newGame({ server: WITH_SERVER, script: dmScript() });
+      await g.driver.ready();
+      await g.driver.quickStart();
+      await g.page.locator("[data-lto-story]:not([hidden])").waitFor({ timeout: T });
+      for (const tab of ["saves", "settings"]) {
+        await g.driver.openMenu(tab);
+        await g.page.waitForTimeout(500); // the menu looks every 200 ms whether a story has come up
+        assert.equal((await g.driver.menuTabs()).find((t) => t.selected)?.id, tab, "it stays open");
+        await g.page.keyboard.press("Escape");
+        await g.page.locator("[data-game-menu]").waitFor({ state: "detached", timeout: T });
+      }
+      await g.page.locator('[data-ltm-act="continue"]').click({ timeout: T });
+      assert.equal(await g.driver.storyOpen(), true, "the story card is where it was");
+    },
+  },
+  {
     name: "the Menu opens inside the stage with six tabs in order, Escape closes it, and Sheet is gone from the side panel",
     async run({ newGame, assert }) {
       const g = await newGame({ server: WITH_SERVER, script: dmScript() });
@@ -250,14 +268,27 @@ export const specs = [
   },
 
   {
-    name: "on a phone the side panel is a title and hit points, under about 100 px; beside the board it keeps every line",
+    name: "on a phone the side panel is a title and hit points, under about 100 px (and how to act, until that is known); beside the board it keeps every line",
     async run({ newGame, assert }) {
-      const { g } = await inGame(newGame, { viewport: { width: 390, height: 844 }, hasTouch: true });
+      const { g, d } = await inGame(newGame, { viewport: { width: 390, height: 844 }, hasTouch: true });
       const panel = g.page.locator("[data-lto-hud] .lto-hud-panel");
       assert.equal(await panel.getAttribute("data-condensed"), "true", "the panel is condensed at 390 wide");
+      const height = async () => {
+        const box = await panel.boundingBox();
+        assert.ok(box.height <= 104, `the panel is ${Math.round(box.height)} px tall`);
+      };
+      const words = await panel.locator("[data-hud-lines]").evaluateAll((n) => n.map((x) => [x, ...x.querySelectorAll("[data-text]")].map((e) => e.dataset.text ?? "").join("") || x.textContent).join(" "));
+      assert.match(words, /^\s*(Hold a square|Right click) to talk or act\s*$/, "one line, how to talk and act: no location or armour class");
+      await height();
+      // The menu has been opened: the panel does not go on saying how.
+      const r = await d.heroRect();
+      await g.page.mouse.click(r.x + r.w / 2, r.y + r.h / 2, { button: "right" });
+      await g.page.locator("[data-lto-menu]").waitFor({ timeout: 15000 });
+      await g.page.keyboard.press("Escape");
+      await g.page.mouse.click(r.x + r.w / 2, r.y + r.h * 1.5);
+      await d.settle(500, 15000);
       assert.equal(await panel.locator("[data-hud-lines]").count(), 0, "no location, hint or armour class lines");
-      const box = await panel.boundingBox();
-      assert.ok(box.height <= 104, `the panel is ${Math.round(box.height)} px tall`);
+      await height();
       assert.match(await panel.innerText(), /Mira\s+\d+\/\d+/, "the hero's name (the one typed in the maker) and hit points are there");
       await g.screenshot("hud-condensed-390");
       await g.page.setViewportSize({ width: 1280, height: 900 });

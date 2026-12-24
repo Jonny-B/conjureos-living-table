@@ -296,14 +296,15 @@ export const specs = [
       await d.quickStart();
       await d.dismissDialogue();
       await g.page.waitForTimeout(600);
-      assert.equal(g.platform.saves.size, 0, "nothing reached the server");
+      const sent = () => [...g.platform.saves.keys()].filter((k) => k !== "owner"); // the account's own tag, written when the game opened
+      assert.deepEqual(sent(), [], "no save reached the server");
       assert.match(await d.footLine(), /device/i, `the line says where the save is: ${await d.footLine()}`);
       assert.ok((await d.saves()).length >= 1, "the game still has its save");
       g.platform.serverDown = null;
       await d.rest();
       await d.dismissDialogue().catch(() => {});
       await g.page.waitForFunction(() => /account/i.test(document.querySelector(".lt-app-save")?.textContent ?? ""), null, { timeout: 8000 });
-      assert.ok(g.platform.saves.size >= 2, "the saves went up once the server was back");
+      assert.ok(sent().length >= 2, "the saves went up once the server was back");
       g.consoleErrors.length = 0; // a failed call is logged by the browser; this spec expects it
     },
   },
@@ -351,10 +352,7 @@ export const specs = [
       await d.dismissDialogue();
       await g.page.waitForTimeout(400);
       assert.ok(g.platform.saves.size >= 2, "the first player's saves went to their account");
-      // A second player signs in on this browser, with an account that holds nothing yet.
-      await g.page.addInitScript(() => {
-        window.__conjureos.auth = { whoami: async () => ({ signedIn: true, email: "someone-else@example.test" }) };
-      });
+      // A second player signs in on this browser, with an account that holds nothing yet. ConjureOS says no more than that somebody is signed in.
       g.platform.saves.clear();
       await g.page.reload({ waitUntil: "load" });
       await d.ready();
@@ -362,7 +360,7 @@ export const specs = [
       assert.equal(await g.page.locator('[data-ltm-act="continue"]').isDisabled(), true, "the second player has nothing to continue");
       await d.toAdventureList();
       assert.equal(await g.page.locator("[data-lto-adventure]").count(), 3, "the second player starts at the start screen");
-      assert.equal(g.platform.saves.size, 0, "nothing of the first player's reached the second player's account");
+      assert.deepEqual([...g.platform.saves.keys()], ["owner"], "nothing of the first player's reached the second player's account (it has its own new tag and no more)");
       const kept = await g.page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes(":backup:")));
       assert.ok(kept.length >= 1, "the first player's saves are kept aside on the device");
     },

@@ -237,6 +237,30 @@ export function registerAiAdventure(markdown: string): BenchAdventure {
   return entry;
 }
 
+/**
+ * An adventure the AI just wrote, with an id nothing on the list has: two ideas can come back under one name ("The Drowned Bell" twice), and the
+ * second was paid for as much as the first. The same text when its id is free, or when it cannot be read.
+ */
+export function withOwnId(markdown: string): string {
+  const id = checkAdventureText("ai", markdown).adventure?.id;
+  const taken = new Set(benchAdventures().flatMap((e) => e.adventure?.id ?? []));
+  if (id === undefined || !taken.has(id)) return markdown;
+  let n = 2;
+  while (taken.has(`${id}-${n}`)) n++;
+  const line = `- id: ${id}-${n}`;
+  // The header is everything before the first section.
+  const end = markdown.search(/^##\s/m);
+  const head = markdown.slice(0, end);
+  const rest = markdown.slice(end);
+  if (/^- id:.*$/m.test(head)) return head.replace(/^- id:.*$/m, line) + rest;
+  return head.replace(/^- /m, `${line}\n- `) + rest;
+}
+
+/** The adventures a player is offered. The template is the example authors copy: it is listed only with the test rooms, and a game saved in it still opens. */
+export function offeredAdventures(authoring: boolean): BenchAdventure[] {
+  return benchAdventures().filter((e) => authoring || e.file !== TEMPLATE_FILE);
+}
+
 /** The start screen's cards for the list. */
 export function startCardsFor(list: readonly BenchAdventure[]): StartAdventure[] {
   return list.map((e) => ({

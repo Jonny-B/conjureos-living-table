@@ -9,8 +9,10 @@ and [STATUS.md](STATUS.md) for where the move out of Conjure Games stands.
    checks, loot and hit points come from the rules engine (`rules/`,
    `session/combat.ts`); the dungeon master narrates and requests rolls, it
    never rolls. A number on screen that the engine did not compute is a bug.
-2. **Every paid action shows its price before the click** (`<CostBadge />`).
-   An AI call added to a surface gets a badge in the same commit.
+2. **The game never states a price or an amount of credits** (owner, 2026-10-03,
+   `DECISIONS.md`): the credit icon ConjureOS puts on the app is the only signal.
+   What asks the AI says so before it is picked (the "AI" mark), and nothing asks
+   it without a press.
 3. **No em dashes or en dashes anywhere**: code comments, copy, commit
    messages, and what the models write (every prompt carries the rule).
 4. **The game knows only about itself.** No copy about other players, other
@@ -26,8 +28,7 @@ and [STATUS.md](STATUS.md) for where the move out of Conjure Games stands.
 
 ```
 src/games/livingtable/  the game
-src/bridge/             ai.ts (ai.complete), gamesApi.ts (games-db), actions.ts (hub registration, leaving)
-src/components/Bits.tsx the five pieces of shared chrome copied from Conjure Games
+src/bridge/             ai.ts (ai.complete), gamesApi.ts (games-db)
 scripts/assets/         the current sprite library (pixel art as code) and its builders
 scripts/asset-bench/    the asset bench (BENCH.md)
 scripts/kaykit/         the Blender 3D-to-pixel trial (README.md)
@@ -35,20 +36,16 @@ scripts/kaykit/         the Blender 3D-to-pixel trial (README.md)
 
 ## Conjure Games registration
 
-The app declares `conjureGamesEntry` (package.json, `conjureos.actions`) and
-registers a handler for it at startup (`src/bridge/actions.ts`). Conjure Games
-lists registered games with `window.__conjureos.actions.list()` (reads
-manifests: no permission, no consent dialog, works while the game is closed)
-and opens one with `openApp`. Protocol 1 is informal; what a game must supply
-to be compliant is not decided yet. Keep the declared `returns` and
-`HUB_ENTRY` in step.
+None. The Living Table is standalone and declares no `conjureGamesEntry` action
+(owner, 2026-10-03, `DECISIONS.md`); how a game registers with the hub is still
+to be designed.
 
 ## Backend
 
 The game still calls Conjure Games' backend: the `gamesDb` remote action,
-pointing at the `games-db` edge function in the ConjureOS repo (the `lt*`
-actions and the `game_campaigns` / `game_characters` / `game_cells` /
-`game_memory_*` tables). The publish workflow stamps the dev or prod URL into
+pointing at the `games-db` edge function in the ConjureOS repo. Saves are
+`game_saves` rows; the `lt*` campaign actions and their tables are from the
+retired campaign mode. The publish workflow stamps the dev or prod URL into
 the manifest. Owner decision (2026-09-30): sprite art will move to Supabase
 Storage and load at runtime instead of living in the edge function; not done
 yet.

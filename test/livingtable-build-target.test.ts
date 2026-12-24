@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { BUILD_TARGET } from "../src/buildTarget";
+import { ADVENTURE_FILES } from "../src/games/livingtable/table/adventures/data";
 import { createGameHost, testRoomsVisible } from "../src/games/livingtable/table/host/gameHost";
 import { roomsShown } from "../src/games/livingtable/table/ui/screenHelpers";
 import { createMemoryHost } from "../src/games/livingtable/table/hostDefault";
@@ -76,7 +77,7 @@ test("the start screen asks the window, not the build: showStart passes no rooms
 
 /** Run showStart over a window context with just what it touches, and hand back the options the start screen was given. */
 function startOptions(env: { testRooms?: boolean; mainMenu?: boolean }): StartScreenOptions {
-  const host = createMemoryHost();
+  const host = createMemoryHost({ adventures: ADVENTURE_FILES });
   Object.assign(host.env, env);
   const offs = [bindCatalog(host.art), bindAdventures(host)];
   try {
@@ -114,6 +115,27 @@ test("mount level: showStart lists no test rooms when env.testRooms is false, an
   const rooms = startOptions({ testRooms: true }).sandboxes;
   assert.deepEqual(rooms.map((r) => r.id), ["room:one", "room:two"]);
   assert.ok(rooms.every((r) => r.summary && r.title));
+});
+
+test("mount level: the example adventure authors copy is listed only where the test rooms are, and stays in the game's files so a game saved in it still opens (bug hunt D8 L29)", () => {
+  const titles = (env: { testRooms?: boolean }): string[] => startOptions(env).adventures.map((a) => a.title);
+  assert.ok(titles({ testRooms: true }).some((t) => /^Template adventure/.test(t)));
+  assert.ok(titles({}).some((t) => /^Template adventure/.test(t)));
+  const player = titles({ testRooms: false });
+  assert.ok(!player.some((t) => /template/i.test(t)), player.join(" | "));
+  assert.equal(player.length, titles({ testRooms: true }).length - 1, "nothing else is left out");
+});
+
+test("the Saves tab offers the debug export only where the test rooms are", () => {
+  const src = read("src/games/livingtable/table/flows/gameMenuFlow.ts");
+  assert.match(src, /debugExport: roomsShown\(tc\.host\.env\)/);
+  assert.match(read("src/games/livingtable/table/ui/menuViews.ts"), /if \(exp\.offered === false\) return wrap;/);
+});
+
+test("a card's name for a screen reader says what the card says, not the whole summary: that one goes on into how the story turns out", () => {
+  const src = read("src/games/livingtable/table/ui/startScreen.ts");
+  assert.doesNotMatch(src, /aria-label", `\$\{name\}\. \$\{c\.summary\}/);
+  assert.match(src, /aria-label", `\$\{name\}\. \$\{excerpt\(c\.summary\)\}/);
 });
 
 test("mount level: the adventure list has a way back to the main menu only where the host has one", () => {

@@ -31,6 +31,7 @@ import type { LivePlate } from "./plates";
 import type { MenuState } from "./contextMenu";
 import type { LootState } from "./lootWindow";
 import type { TextSpec, Scr } from "./screenKit";
+import type { ClickSpot } from "./domKit";
 
 export interface OverlayCtx {
   // ---- createOverlay.ts (the scaffolding, the clock, the sizing and the control functions)
@@ -93,6 +94,8 @@ export interface OverlayCtx {
   pauseDialogue: (paused: boolean) => void;
   /** The DM box's Cancel button: its handler (null when there is none). */
   dmCancel: (() => void) | null;
+  /** The click before the one being handled (see secondOfDouble). */
+  clickBefore: ClickSpot | null;
   onDmCancel: (handler: (() => void) | null) => void;
   /** Work out the room the full DM box takes and publish it as --lto-dock on the host. */
   publishDock: () => void;

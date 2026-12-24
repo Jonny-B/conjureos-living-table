@@ -66,7 +66,7 @@ export function installMainMenu(tc: TableCtx, ui: { open: typeof openMainMenu } 
     if (t.kind === "game") return "Back to your game";
     if (t.kind === "save") {
       const save = tc.session.saves.find(t.id);
-      return save ? `Your newest save: ${saveLabel(save)}` : "";
+      return save ? (save.kind === "current" ? saveLabel(save) : `Your newest save: ${saveLabel(save)}`) : "";
     }
     return "";
   }
@@ -99,7 +99,9 @@ export function installMainMenu(tc: TableCtx, ui: { open: typeof openMainMenu } 
     // A game being played right now is saved first: the player who pressed New game by mistake gets it back from Load. It is a MANUAL
     // save, not a checkpoint: the adventure they pick next writes "start of the adventure" and an "arrived: X" at every door, and three
     // of those would push a checkpoint-kind save out of its three slots within minutes. Manual is a kind no automatic write touches.
-    if (liveGame(tc.session) && !tc.session.atStart && !alreadySaved()) tc.addSavePoint(tc.st(), "manual", NEW_GAME_CHECKPOINT);
+    // In the middle of a DM turn the scene is half of one: the running game's own save holds the question or the whole answer, and that is the one
+    // to keep (setAside keeps it when the next game begins).
+    if (liveGame(tc.session) && !tc.session.atStart && !tc.dmCtl && !alreadySaved()) tc.addSavePoint(tc.st(), "manual", NEW_GAME_CHECKPOINT);
     tc.showStart();
   }
 
@@ -107,11 +109,15 @@ export function installMainMenu(tc: TableCtx, ui: { open: typeof openMainMenu } 
     tc.closeViews();
     tc.closeScreens();
     const t = target();
+    const notice = tc.session.notice ?? undefined;
+    tc.session.notice = null;
     const gm = tc as unknown as GameMenuApi;
-    tc.menuScr = ui.open(tc.stageWrap, {
+    const menu = ui.open(tc.stageWrap, {
       style: tc.textStyle,
       canContinue: t.kind !== "none",
       continueHint: hintFor(t),
+      offHint: tc.session.continueOff ?? undefined,
+      notice,
       credits: creditLines(),
       onContinue: () => doContinue(target()),
       onNew: doNew,
@@ -122,6 +128,14 @@ export function installMainMenu(tc: TableCtx, ui: { open: typeof openMainMenu } 
         if (now.kind === "game") doContinue(now);
       },
     });
+    tc.menuScr = menu;
+    // Saves that come in while the menu is up (a slow connection, another device's) turn its Continue on.
+    tc.session.onSaves = () => {
+      if (tc.menuScr !== menu) return;
+      const now = target();
+      menu.setContinue(now.kind !== "none", hintFor(now), tc.session.continueOff ?? undefined);
+      tc.syncGameMenu();
+    };
     tc.viewsChanged();
   }
 

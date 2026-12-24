@@ -43,10 +43,10 @@
  *   errors       The bridge rejects with a plain Error whose message is the
  *                host's words (no code). This maps them to the codes dmCore's
  *                failFor reads (not_granted, rate_limited, cancelled) and a few
- *                more it lets through as the generic line (out_of_credits,
- *                app_budget, not_foreground, timeout, busy, repair_limit). The
- *                original text stays in Error.message for the debug export and
- *                is never shown to the player.
+ *                more (out_of_credits, app_budget, not_foreground, timeout,
+ *                busy, repair_limit). The original text stays in Error.message
+ *                for the debug export. The player reads it only when it is
+ *                ConjureOS's own sentence about their account or their choice.
  *   no price     Nothing here works out or reports money. A finished call
  *                reports its size and timing for the debug export only.
  *
@@ -81,6 +81,7 @@ export type DmErrorCode =
   | "cancelled"
   | "busy"
   | "repair_limit"
+  | "offline"
   | "upstream_error";
 
 /** An error dmCore's failFor can read: it looks for `code`. */
@@ -100,13 +101,26 @@ export class DmCallError extends Error {
  * the hosted adapter ("You're out of credits ...") and the shim ("ai timeout").
  */
 export function codeForError(e: unknown): DmErrorCode {
+  const code = hostCode(e);
+  // Nothing more telling was said, and there is no connection: that is why.
+  const away = typeof navigator !== "undefined" && navigator.onLine === false;
+  return (code === "upstream_error" || code === "timeout") && (away || /failed to fetch|networkerror|network request failed|load failed/.test(wordsOf(e))) ? "offline" : code;
+}
+
+const wordsOf = (e: unknown): string =>
+  (e instanceof Error ? e.message : e && typeof e === "object" && typeof (e as { message?: unknown }).message === "string" ? (e as { message: string }).message : String(e ?? "")).toLowerCase();
+
+function hostCode(e: unknown): DmErrorCode {
   if (e && typeof e === "object" && typeof (e as { code?: unknown }).code === "string") {
     const c = (e as { code: string }).code;
     if (isCode(c)) return c;
+    // ConjureOS's own two codes for this app's limit: its running calls fill it for a moment, or it is used up.
+    if (c === "app_budget_busy") return "rate_limited";
+    if (c === "app_budget_exhausted") return "app_budget";
   }
-  const msg = (e instanceof Error ? e.message : e && typeof e === "object" && typeof (e as { message?: unknown }).message === "string" ? (e as { message: string }).message : String(e ?? "")).toLowerCase();
-  if (/does not have .*permission|not granted|permission/.test(msg)) return "not_granted";
-  if (/out of credits|out_of_credits/.test(msg)) return "out_of_credits";
+  const msg = wordsOf(e);
+  if (/does not have .*permission|not granted|permission|did not allow/.test(msg)) return "not_granted";
+  if (/out of credits|out_of_credits|limit reached/.test(msg)) return "out_of_credits";
   if (/budget/.test(msg)) return "app_budget";
   if (/rate limit|rate_limit|too many|daily cap|429/.test(msg)) return "rate_limited";
   if (/background|minimi[sz]ed/.test(msg)) return "not_foreground";
@@ -114,7 +128,7 @@ export function codeForError(e: unknown): DmErrorCode {
   return "upstream_error";
 }
 
-const CODES: readonly string[] = ["not_granted", "rate_limited", "out_of_credits", "app_budget", "not_foreground", "timeout", "cancelled", "busy", "repair_limit", "upstream_error"];
+const CODES: readonly string[] = ["not_granted", "rate_limited", "out_of_credits", "app_budget", "not_foreground", "timeout", "cancelled", "busy", "repair_limit", "offline", "upstream_error"];
 function isCode(c: string): c is DmErrorCode {
   return CODES.includes(c);
 }
@@ -229,6 +243,8 @@ export interface GameDmOptions {
   writerTier?: "capable" | "epic";
   /** True: `sample()` is null outside ConjureOS instead of the dev mock, so the window says the DM is unavailable. Default false (the dev mock answers, as for the campaign DM). */
   requireBridge?: boolean;
+  /** How long a repair refused because the window is out of view waits before it tries again. Default 3 seconds. */
+  outOfViewWaitMs?: number;
   /** Most repair rounds in a row, per kind. Defaults: cost.ts MAX_REPAIRS. */
   maxRepairs?: Partial<Record<CallKind, number>>;
 }
@@ -251,6 +267,8 @@ export interface GameDm {
   /** Forget every listener. A call already running finishes and is billed. */
   dispose(): void;
 }
+
+const OUT_OF_VIEW_WAIT_MS = 3000;
 
 interface Flight {
   abandoned: boolean;
@@ -300,7 +318,39 @@ export function createGameDm(options: GameDmOptions = {}): GameDm {
     });
   }
 
+  /** A pause that ends early when the call is cancelled. */
+  const pause = (ms: number, signal: AbortSignal | undefined): Promise<void> =>
+    new Promise((resolve, reject) => {
+      const onAbort = (): void => {
+        clearTimeout(timer);
+        reject(cancelled());
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+
+  /**
+   * A repair finishes something already paid for. ConjureOS refuses a call while its tab or this window is out of view (nothing is spent on a
+   * refused one), and an adventure takes minutes to write, so a repair waits for the window to be back instead of losing the first answer.
+   */
   const sampler: SampleFn = async (input: SampleInput, opts: SampleOpts = {}) => {
+    const again = Array.isArray(input) && input.length > 1;
+    for (;;) {
+      try {
+        return await callOnce(input, opts);
+      } catch (e) {
+        if (!again || !(e instanceof DmCallError) || e.code !== "not_foreground") throw e;
+        const kind: CallKind = opts.modelTier === "quick" || opts.modelTier === "complex" ? opts.modelTier : "default";
+        streak[kind] = Math.max(0, streak[kind] - 1); // it was never made, so it is not one of the repairs
+        await pause(options.outOfViewWaitMs ?? OUT_OF_VIEW_WAIT_MS, opts.signal);
+      }
+    }
+  };
+
+  const callOnce: SampleFn = async (input: SampleInput, opts: SampleOpts = {}) => {
     const kind: CallKind = opts.modelTier === "quick" || opts.modelTier === "complex" ? opts.modelTier : "default";
     const signal = opts.signal;
     if (signal?.aborted) throw cancelled();

@@ -6,6 +6,7 @@ import { sentenceCase } from "../../menu/labels";
 import { FEET_PER_TILE, activeCombatant, spendActiveAction } from "../../menu/combatRound";
 import { effectiveSpeedFt } from "../../session/combat";
 import { type ContextMenuEntry } from "../ui/overlay";
+import { touchPointer } from "../ui/domKit";
 import { tileDistance } from "../../world/reach";
 import { harvestForToken } from "../../rules/corpses";
 import { DOWN_NOTE, NOT_SEEN, SCENE_KIT, creatureAt, creatureById, creatureLabel, creatureName, heroDown, same, type PlayState, type XY } from "../state";
@@ -65,6 +66,12 @@ export function installMenuFlow(tc: TableCtx): void {
   function dmUnavailable(): string | null {
     if (tc.peekSample() || tc.sampleState === "ready") return null;
     return tc.sampleState === "pending" ? "The DM is still waking. Try again in a moment." : (tc.dmStatus ?? tc.NO_DM);
+  }
+
+  /** A talk that needs no DM: with none here, a person of the adventure says what it lists for them (adventureWorld.ts talkTo), so it can still be finished. */
+  function toldByAdventure(p: PlayState, at: XY, a: MenuAction): boolean {
+    const adv = adventureOf(p);
+    return a.id === "talk" && tc.sampleState === "none" && !tc.peekSample() && !!adv && !!npcOf(adv, creatureAt(p, at)?.adv?.npc);
   }
 
   /** What is on a square, in the catalog's terms. `pile` is a heap of dropped things (the catalog has no kind for one), `wall` a square nothing can be done to but look at. */
@@ -160,7 +167,7 @@ export function installMenuFlow(tc: TableCtx): void {
         a = walkAdjust(a, tc.approachCost(at), p.round !== null);
       }
       // The DM answers these, and cannot just now.
-      if (a.resolver === "dm" && noDm) a = withReason(a, noDm);
+      if (a.resolver === "dm" && noDm && !toldByAdventure(p, at, a)) a = withReason(a, noDm);
       // Spells are picked from the Cast menu, which a right click does not open yet.
       if (a.id === "cast") a = withReason(a, "You cannot cast from here yet.");
       // The loot window closes when a fight starts, so looting in one would do nothing.
@@ -216,6 +223,7 @@ export function installMenuFlow(tc: TableCtx): void {
       placeholder: askPlaceholder(target, personNameAt(p, at)),
       hint: askHint(target),
       enabled: s.enabled,
+      ai: true,
       ...(reason ? { reason } : {}),
       onSubmit: (text) => submitAsk(at, text),
     };
@@ -242,6 +250,30 @@ export function installMenuFlow(tc: TableCtx): void {
     return { x: a.x, y: a.y - h * 0.75, w, h: h * 1.75 };
   }
 
+  /** Whether picking a line sends something to the AI. A feature of the adventure's place is described and searched in the adventure's own words. */
+  function asksAi(p: PlayState, at: XY, a: MenuAction): boolean {
+    if (a.resolver !== "dm" || toldByAdventure(p, at, a)) return false;
+    return !((a.id === "look" || a.id === "search") && p.adventureId && featureAtSquare(p, at));
+  }
+
+  /** How everything but walking is done, in the side panel's words. */
+  const howToAct = (): string => (touchPointer() ? "Hold a square to talk or act" : "Right click to talk or act");
+
+  /**
+   * A click on someone or something walks up to it and stops there. This is the note that says how to go on: how to talk to a person, how to
+   * see what can be done with a thing. Null for bare floor and for the hero.
+   */
+  function howToActOn(at: XY): string | null {
+    const p = tc.st();
+    if (sightLevel(p, at) === 0) return null;
+    const { target } = contextTargetFor(p, at);
+    if (target.kind === "self" || target.kind === "floor") return null;
+    const how = touchPointer() ? "press and hold" : "right click";
+    const name = personNameAt(p, at) ?? target.name;
+    if (target.kind === "creature" && !target.creature?.hostile) return `To talk to ${name}, ${how} them.`;
+    return `${sentenceCase(how)} ${name} to see what you can do.`;
+  }
+
   /** Open the menu on the square under a pointer. */
   function openMenu(clientX: number, clientY: number): void {
     const t = tc.tileAt(clientX, clientY);
@@ -257,8 +289,10 @@ export function installMenuFlow(tc: TableCtx): void {
       ...(a.good ? { good: true } : {}),
       enabled: a.enabled,
       ...(a.reason ? { reason: a.reason } : {}),
+      ...(asksAi(p, t, a) ? { ai: true } : {}),
     }));
     entries.push(askEntry(p, t, m.target));
+    tc.menuUsed = true;
     const ts = tc.tileScale();
     // The hero's own square stays in view: the menu opens on a side of the click that does not cover it (unless the click IS the hero).
     const avoid = same(t, p.heroAt) ? undefined : heroRect(p.heroAt, ts);
@@ -332,6 +366,10 @@ export function installMenuFlow(tc: TableCtx): void {
 
   // What the other modules call or read.
   tc.openMenu = openMenu;
+  tc.touch = touchPointer;
+  tc.howToAct = howToAct;
+  tc.menuUsed = false;
+  tc.howToActOn = howToActOn;
   tc.spendCost = spendCost;
   tc.afterManeuver = afterManeuver;
 }

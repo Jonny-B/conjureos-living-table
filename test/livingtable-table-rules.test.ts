@@ -270,6 +270,8 @@ test("the hero's attack is refused with a reason when the creature is out of rea
   if (ok.refused === null) assert.equal(ok.dice.target, 13, "the skeleton's armor class");
   assert.match(String(heroAttackRefusal(p, goblin)), /Too far away|You do not see/);
   assert.equal(heroAttackRefusal(p, undefined), "Nothing left to fight. Press Reset scene to bring it back.");
+  p.adventureId = "rat-cellar";
+  assert.equal(heroAttackRefusal(p, undefined), "There is nobody here to fight.", "an adventure has no Reset scene while the hero stands");
 });
 
 test("a monster's turn is one creature's; a prone one spends movement standing and the clock is the host's", () => {

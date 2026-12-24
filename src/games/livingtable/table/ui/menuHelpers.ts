@@ -88,9 +88,9 @@ export function rectsMeet(a: MenuRect, b: MenuRect): boolean {
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
-/** The words a screen reader gets for a menu entry: its label, why it is offered, what it costs to get there, and the reason it is unavailable. */
-export function menuEntryName(e: Pick<ContextMenuEntry, "label" | "why" | "note" | "enabled" | "reason">): string {
-  return [e.label, e.why, e.note, !e.enabled && e.reason ? `unavailable: ${e.reason}` : ""].filter(Boolean).join(", ");
+/** The words a screen reader gets for a menu entry: its label, why it is offered, what it costs to get there, whether the AI answers it, and the reason it is unavailable. */
+export function menuEntryName(e: Pick<ContextMenuEntry, "label" | "why" | "note" | "enabled" | "reason" | "ai">): string {
+  return [e.label, e.why, e.note, e.ai ? "answered by AI" : "", !e.enabled && e.reason ? `unavailable: ${e.reason}` : ""].filter(Boolean).join(", ");
 }
 
 /**

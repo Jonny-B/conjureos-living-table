@@ -43,6 +43,7 @@ function rig(): Rig {
     drawMarks: () => {},
     renderHud: () => {},
     flushAdventure: () => {},
+    keepPlace: () => {},
     closeLoot: () => {},
     refreshAll: () => {},
     clearOptions: () => {},

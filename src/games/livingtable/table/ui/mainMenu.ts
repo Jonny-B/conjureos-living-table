@@ -37,6 +37,10 @@ export interface MainMenuOptions {
   canContinue: boolean;
   /** The quiet line under Continue: where it leads. */
   continueHint: string;
+  /** The line under a Continue that is off, when there is more to say than that there is no game yet. */
+  offHint?: string;
+  /** Something the player has to know before they choose; it stands where the line under the title does. */
+  notice?: string;
   credits: readonly CreditLine[];
   onContinue(): void;
   onNew(): void;
@@ -52,13 +56,15 @@ export interface MainMenu {
   page(): "main" | "credits";
   showCredits(): void;
   showMain(): void;
+  /** Continue changed while the menu is up (saves came in late): draw it again, the focus where it was. */
+  setContinue(can: boolean, hint: string, offHint?: string): void;
   close(): void;
 }
 
 /** The buttons, in order. Pure. */
-export function mainMenuButtons(o: { canContinue: boolean; continueHint: string }): MainMenuButton[] {
+export function mainMenuButtons(o: { canContinue: boolean; continueHint: string; offHint?: string }): MainMenuButton[] {
   return [
-    { id: "continue", label: "Continue", hint: o.canContinue ? o.continueHint : "No game to go back to yet", disabled: !o.canContinue },
+    { id: "continue", label: "Continue", hint: o.canContinue ? o.continueHint : o.offHint || "No game to go back to yet", disabled: !o.canContinue },
     { id: "new", label: "New game", hint: "Pick an adventure", disabled: false },
     { id: "load", label: "Load", hint: "Go back to a saved game", disabled: false },
     { id: "settings", label: "Settings", hint: "", disabled: false },
@@ -98,6 +104,7 @@ const CSS = `
 .ltm[data-style="pixel"] .ltm-title{text-transform:uppercase;letter-spacing:.06em}
 .ltm-sub{margin:0 0 10px;text-align:center;font-size:clamp(13px,3.6vw,15px);color:#98a5d8;overflow-wrap:anywhere}
 .ltm[data-style="storybook"] .ltm-sub{color:#d9c79b;font-style:italic}
+.ltm[data-style] .ltm-sub.is-notice{color:inherit;font-style:normal;font-weight:700;line-height:1.4}
 .ltm-btn{appearance:none;font:inherit;color:inherit;margin:0;width:100%;min-width:0;min-height:52px;padding:8px 14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;cursor:pointer;text-align:center;box-sizing:border-box}
 .ltm-btn:disabled{opacity:.45;cursor:default}
 .ltm-btn:focus-visible{outline:3px solid #ffc72a;outline-offset:2px}
@@ -153,6 +160,7 @@ export function openMainMenu(host: HTMLElement, opts: MainMenuOptions): MainMenu
   const prevFocus = document.activeElement;
   let closed = false;
   let page: "main" | "credits" = "main";
+  let cont = { canContinue: opts.canContinue, continueHint: opts.continueHint, offHint: opts.offHint };
 
   const buttons = (): HTMLButtonElement[] => Array.from(root.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")).filter((b) => b.getClientRects().length > 0);
 
@@ -163,7 +171,8 @@ export function openMainMenu(host: HTMLElement, opts: MainMenuOptions): MainMenu
     root.replaceChildren();
     const card = node("div", "ltm-card");
     root.append(card);
-    card.append(node("h2", "ltm-title", "The Living Table"), node("p", "ltm-sub", "An AI dungeon master runs your story. The dice are real."));
+    card.append(node("h2", "ltm-title", "The Living Table"), node("p", `ltm-sub${opts.notice ? " is-notice" : ""}`, opts.notice ?? "An AI dungeon master runs your story. The dice are real."));
+    if (opts.notice) card.querySelector(".ltm-sub")!.setAttribute("role", "alert");
     const acts: Record<MenuAct, () => void> = {
       continue: () => opts.onContinue(),
       new: () => opts.onNew(),
@@ -171,8 +180,8 @@ export function openMainMenu(host: HTMLElement, opts: MainMenuOptions): MainMenu
       settings: () => opts.onSettings(),
       credits: () => showCredits(),
     };
-    for (const b of mainMenuButtons({ canContinue: opts.canContinue, continueHint: opts.continueHint })) {
-      const btn = node("button", `ltm-btn${b.id === "continue" || (b.id === "new" && !opts.canContinue) ? " is-pri" : ""}`);
+    for (const b of mainMenuButtons(cont)) {
+      const btn = node("button", `ltm-btn${b.id === "continue" || (b.id === "new" && !cont.canContinue) ? " is-pri" : ""}`);
       btn.type = "button";
       btn.dataset.ltmAct = b.id;
       btn.disabled = b.disabled;
@@ -281,6 +290,16 @@ export function openMainMenu(host: HTMLElement, opts: MainMenuOptions): MainMenu
     page: () => page,
     showCredits,
     showMain,
+    setContinue(canContinue, continueHint, offHint) {
+      if (closed || (cont.canContinue === canContinue && cont.continueHint === continueHint && cont.offHint === offHint)) return;
+      const turnedOn = canContinue && !cont.canContinue;
+      cont = { canContinue, continueHint, offHint };
+      if (page !== "main") return;
+      const at = root.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.ltmAct : undefined;
+      drawMain();
+      // The focus was on New game only because Continue was off.
+      if (at !== undefined) focusFirst(turnedOn && at === "new" ? "continue" : at);
+    },
     close() {
       if (closed) return;
       const had = root.contains(document.activeElement);
