@@ -15,15 +15,15 @@ import type { TableCtx } from "../tableCtx";
 /** How often the scene is looked over for a change nothing announced (ms). */
 const SWEEP_MS = 3000;
 /** What the Log of a game says that was closed while the DM was thinking. */
-export const ASK_CUT_OFF = "The game was closed before the DM answered, so nothing changed.";
+export const ASK_CUT_OFF = "The game was closed before the DM answered. Nothing changed, but the question may still have been charged.";
 
 /** The game as it is to come back when the window closes before the answer is in: the question is in the Log, and can be asked again. */
 export function askedSnapshot(p: PlayState, ask: DmAsk, options: readonly DmOption[]): PlaySnapshot {
-  const again: DmOption[] = ask.kind === "freehand" ? [{ label: "Ask that again", say: ask.text, ...(ask.npc ? { npc: { ...ask.npc } } : {}) }] : [];
+  const again: DmOption = { label: "Ask that again", say: ask.kind === "freehand" ? ask.text : `I look closely at ${ask.what}.`, ask: structuredClone(ask) };
   const data = toSnapshot(p);
   data.log.push({ text: ASK_CUT_OFF, tone: "plain" });
   data.cutOff = true;
-  data.options = [...again, ...options.filter((o) => o.say !== again[0]?.say).map((o) => ({ ...o }))].slice(0, 4);
+  data.options = [again, ...options.filter((o) => o.say !== again.say).map((o) => ({ ...o }))].slice(0, 4);
   return data;
 }
 

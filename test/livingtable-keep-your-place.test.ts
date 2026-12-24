@@ -23,6 +23,7 @@ import { ASK_CUT_OFF, askedSnapshot, installKeepPlace } from "../src/games/livin
 import { createGameHost } from "../src/games/livingtable/table/host/gameHost";
 import { CURRENT_KEY, MESSAGES, SYNCED_SAVES_SCOPE, createGameStorage, statusText, type GameStorage, type GameStorageOptions, type KeyValueStore, type SaveServer } from "../src/games/livingtable/table/host/gameStorage";
 import { createSaveBook, cutOffIn, fromSnapshot, pendingReplyOf, toSnapshot, type PlaySnapshot } from "../src/games/livingtable/table/snapshot";
+import type { DmAsk } from "../src/games/livingtable/table/dmCore";
 import type { PlayState } from "../src/games/livingtable/table/state";
 import type { TableCtx } from "../src/games/livingtable/table/tableCtx";
 
@@ -290,6 +291,23 @@ test("a question that was cut off is told of once: the running game is written a
   w.begin(game());
   w.load(w.book.list().find((s) => s.label === SET_ASIDE_LABEL)!.id);
   assert.deepEqual(w.book.list().map((s) => [s.kind, cutOffIn(s.data)]), [["current", false], ["manual", true]]);
+});
+
+test("any question that was cut off is offered again as it was asked: a look at a square, words said to a person there", () => {
+  const p = game();
+  const look: DmAsk = { kind: "examine", at: { x: 4, y: 3 }, what: "the barrel" };
+  const talk: DmAsk = { kind: "freehand", text: "I greet them.", npc: { id: "tobin", name: "Tobin Hale" }, at: { x: 5, y: 3 }, what: "Tobin Hale" };
+  for (const ask of [look, talk]) {
+    const back = fromSnapshot(JSON.parse(JSON.stringify(askedSnapshot(p, ask, [{ label: "Wait", say: "I wait." }]))))!;
+    assert.deepEqual(back.options.map((o) => o.label), ["Ask that again", "Wait"]);
+    assert.deepEqual(back.options[0]!.ask, ask);
+    // Asked again and cut off again: offered once.
+    assert.deepEqual(askedSnapshot(p, ask, back.options).options!.map((o) => o.label), ["Ask that again", "Wait"]);
+  }
+  assert.match(ASK_CUT_OFF, /may still have been charged/);
+  // A save from before the whole question was kept says only who it was to; and one that holds no question at all still opens.
+  const old = { ...toSnapshot(p), options: [{ label: "Ask that again", say: "I greet them.", npc: { id: "tobin", name: "Tobin Hale" } }, { label: "Look", say: "I look.", ask: { kind: "examine", at: { x: -1, y: 3 }, what: "the wall" } }] };
+  assert.deepEqual(fromSnapshot(old)!.options, [{ label: "Ask that again", say: "I greet them.", ask: { kind: "freehand", text: "I greet them.", npc: { id: "tobin", name: "Tobin Hale" } } }, { label: "Look", say: "I look." }]);
 });
 
 test("one running game is kept, and it does not push the other kinds out", () => {

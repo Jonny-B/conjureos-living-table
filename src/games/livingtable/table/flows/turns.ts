@@ -116,7 +116,9 @@ export function installTurns(tc: TableCtx): void {
     else if (o.act === "potion") void tc.drinkPotion();
     else if (o.act === "rest") void restFlow();
     else if (o.act === "end") void endTurnFlow();
-    else void tc.runDm({ kind: "freehand", text: o.say, ...(o.npc ? { npc: o.npc } : {}) });
+    // A look is taken at what is on the square now.
+    else if (o.ask?.kind === "examine") tc.examineAt(o.ask.at);
+    else void tc.runDm(o.ask ?? { kind: "freehand", text: o.say });
   }
 
   // What the other modules call or read.

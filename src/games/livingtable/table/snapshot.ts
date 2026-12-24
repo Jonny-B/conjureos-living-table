@@ -218,16 +218,29 @@ function optionsOf(raw: unknown): DmOption[] {
   return raw
     .filter((o): o is DmOption => isRec(o) && isStr(o.label) && isStr(o.say) && (o.act === undefined || (DM_OPTION_ACTS as readonly unknown[]).includes(o.act)))
     .slice(0, 4)
-    .map((o) => ({ label: o.label, say: o.say, ...(o.act ? { act: o.act } : {}), ...(isRec(o.npc) && isStr(o.npc.id) && isStr(o.npc.name) ? { npc: { id: o.npc.id, name: o.npc.name } } : {}) }));
+    .map((o) => {
+      // A save from before a whole question was kept names only who it was said to.
+      const npc = (o as { npc?: unknown }).npc;
+      const ask = askOf(o.ask) ?? (npc === undefined ? null : askOf({ kind: "freehand", text: o.say, npc }));
+      return { label: o.label, say: o.say, ...(o.act ? { act: o.act } : {}), ...(ask ? { ask } : {}) };
+    });
+}
+
+/** A question to the DM as a save holds it, or null when it is not one. */
+function askOf(a: unknown): DmAsk | null {
+  if (!isRec(a)) return null;
+  const ok =
+    a.kind === "examine"
+      ? isStr(a.what) && inRoom(a.at)
+      : a.kind === "freehand" && isStr(a.text) && (a.npc === undefined || (isRec(a.npc) && isStr(a.npc.id) && isStr(a.npc.name))) && (a.at === undefined || inRoom(a.at)) && (a.what === undefined || isStr(a.what));
+  return ok ? (a as unknown as DmAsk) : null;
 }
 
 /** The answer a save was written with before it was played out, or null. */
 export function pendingReplyOf(data: unknown): { ask: DmAsk; raw: string } | null {
   const r = isRec(data) ? data.pendingReply : null;
-  if (!isRec(r) || !isStr(r.raw) || !isRec(r.ask)) return null;
-  const a = r.ask;
-  const ok = (a.kind === "freehand" && isStr(a.text)) || (a.kind === "examine" && isStr(a.what) && inRoom(a.at));
-  return ok ? { ask: a as unknown as DmAsk, raw: r.raw } : null;
+  const ask = isRec(r) ? askOf(r.ask) : null;
+  return ask && isRec(r) && isStr(r.raw) ? { ask, raw: r.raw } : null;
 }
 
 /** Whether a save was written while the DM was being asked, and nobody has been told yet that the question was cut off. */

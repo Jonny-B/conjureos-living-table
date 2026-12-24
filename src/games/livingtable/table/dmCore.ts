@@ -226,8 +226,8 @@ export interface DmOption {
   label: string;
   say: string;
   act?: DmOptionAct;
-  /** Who it is said to, when the game itself offers a question again that was asked of one person. Never the DM's: its validator does not read it. */
-  npc?: { id: string; name: string };
+  /** The question itself, when the game offers one again (a look at a square, words said to one person). Never the DM's: its validator does not read it. */
+  ask?: DmAsk;
 }
 
 export interface DmBranch {

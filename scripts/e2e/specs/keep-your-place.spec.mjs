@@ -2,7 +2,8 @@
 // moment, and Continue is where the player was. What ConjureOS says about the player is what it says today: somebody is signed in, and no more.
 //
 //   a turn         where the hero stands, the Log and the suggested moves are back after a reload, from the device and from the account alone
-//   an answer      closed while the DM is thinking, the question is there to be asked again; closed while the answer is still playing out, the
+//   an answer      closed while the DM is thinking, the question is there to be asked again, a choice from the menu too, and
+//                  it is said that it may have been charged; closed while the answer is still playing out, the
 //                  answer (it was paid for) plays, and nothing is asked a second time
 //   another game   New game over a running one leaves the running one among the saves
 //   older saves    looking through them, one after the other, leaves the running game where it was; "Load last save" after a fall goes to the save
@@ -11,6 +12,8 @@
 //   two accounts   a game continued without a connection that turns out to be another account's ends, and nothing of it goes into this one
 //   cleared        after "Don't allow", a browser ConjureOS cleared for another account still has the game to continue, and the line under it is
 //                  read whole on a phone
+
+import { clickRow, rightClickTile, squaresOf, walkTo } from "../lib/journey.mjs";
 
 const WITH_SERVER = { art: true };
 const T = 15000;
@@ -113,7 +116,7 @@ export const specs = [
       await d.continueGame();
       await d.settle();
       assert.deepEqual(await d.heroRect(), at, "the hero stands where they were");
-      assert.match((await d.dialogue())?.text ?? "", /closed before the DM answered/i);
+      assert.match((await d.dialogue())?.text ?? "", /closed before the DM answered.*charged/is);
       await d.dismissDialogue();
       const again = g.page.locator('[data-lto-hud] button[data-option][aria-label*="Ask that again"]');
       assert.equal(await again.count(), 1, (await scene(g)).options.join(" | "));
@@ -122,6 +125,35 @@ export const specs = [
       await g.platform.waitForCalls(2);
       const asked = g.platform.calls[1].messages.map((m) => m.content).join("\n");
       assert.match(asked, /I listen at the wall\./);
+    },
+  },
+
+  {
+    name: "the window is closed while the DM is thinking about a choice from the menu: the same question, about the same thing, is there to ask again",
+    async run({ newGame, assert }) {
+      for (const row of ["look", "talk"]) {
+        const g = await playing(newGame, { script: dm({ hold: true }) });
+        const d = g.driver;
+        const door = squaresOf("Your Home", "door_open_ns")[0];
+        await walkTo(g, door.x, door.y);
+        const tobin = squaresOf("Your Home", "tobin_at_work")[0];
+        await rightClickTile(g.page, tobin.x, tobin.y);
+        await clickRow(g.page, row);
+        await g.platform.waitForCalls(1);
+        await g.page.reload({ waitUntil: "load" });
+        g.platform.script(dm());
+        await d.ready();
+        await d.continueGame();
+        await d.settle();
+        assert.match((await d.dialogue())?.text ?? "", /closed before the DM answered.*charged/is, row);
+        await d.dismissDialogue();
+        await g.page.locator('[data-lto-hud] button[data-option][aria-label="Ask that again (1), answered by AI"]').click({ timeout: T });
+        await g.platform.waitForCalls(2);
+        const [first, second] = g.platform.calls.map((c) => c.messages.map((m) => m.content).join("\n").match(/THE PLAYER (EXAMINES|TRIES)[^]*$/)?.[0]);
+        assert.match(first ?? "", row === "look" ? /EXAMINES: the hero studies .*Tobin/ : /The hero is speaking to .*Tobin/);
+        assert.equal(second, first, row);
+        await g.close();
+      }
     },
   },
 
