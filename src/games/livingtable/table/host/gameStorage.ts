@@ -82,6 +82,8 @@ export const SYNCED_SAVES_SCOPE = "saves";
 export const CURRENT_KEY = "current";
 /** The server row that names the account: a random tag in its label. ConjureOS does not tell an app who is signed in, so the account says it itself. */
 export const OWNER_KEY = "owner";
+/** What every such tag starts with. */
+const OWNER_TAG = "t";
 /** What `GameStorageOptions.account` gives when somebody is signed in and nothing says who: the account's own rows then decide whose saves this device holds. */
 export const SIGNED_IN_ACCOUNT = "signed-in";
 export const SAVE_KEY_PREFIX = "s:";
@@ -592,7 +594,7 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
     if (tag !== null && loadEnv().owner !== tag) changed = bringBack(tag) || changed;
     let owner = tag;
     if (owner === null) {
-      owner = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+      owner = `${OWNER_TAG}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
       try {
         await remote.put(OWNER_KEY, "current", owner, { v: 1 });
       } catch (e) {
@@ -609,7 +611,9 @@ export function createGameStorage(opts: GameStorageOptions = {}): GameStorage {
 
   const ownedCache = (): boolean => {
     const env = loadEnv();
-    return env.owner !== null || env.known.size > 0 || env.currentId !== null;
+    // Only a name the account gave itself (OWNER_KEY) says whose this is. The one an earlier build wrote, from the player's address, was
+    // written before anything was sent: it cannot be matched with any account today, and what never left this device is not another's.
+    return env.owner?.startsWith(OWNER_TAG) === true || env.known.size > 0 || env.currentId !== null;
   };
 
   /** The running game has no row of its own: it is what the "current" row is for. */

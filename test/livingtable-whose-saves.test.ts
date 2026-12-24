@@ -24,6 +24,8 @@ import {
   SYNCED_SAVES_SCOPE,
   createGameStorage,
   statusText,
+  MESSAGES,
+  TABLE_KEYS,
   type GameStorage,
   type KeyValueStore,
   type SaveServer,
@@ -214,6 +216,19 @@ test("saves kept by an earlier build under another way of naming the player are 
   const now = createGameStorage({ store, remote: world.server, account: () => SIGNED_IN_ACCOUNT, ...QUIET });
   await now.ready();
   assert.deepEqual(idsIn(now), [p.id]);
+});
+
+test("saves that never left the device are not taken for another player's because an earlier build had put a name on it", async () => {
+  const world = accounts();
+  const store = memStore();
+  // The published game was opened once with nothing in it while ConjureOS still said who was playing, and played later when it no longer did.
+  store.setItem(TABLE_KEYS.sync, JSON.stringify({ v: 1, known: [], dropped: [], rejected: {}, migrated: true, owner: "u1a2b3c" }));
+  const p = point("manual", 1);
+  store.setItem(`${TABLE_KEYS.savesPrefix}${SYNCED_SAVES_SCOPE}`, JSON.stringify({ v: 1, text: text(p) }));
+  const now = createGameStorage({ store, remote: world.server, account: () => SIGNED_IN_ACCOUNT, ...QUIET });
+  await now.ready();
+  assert.deepEqual(idsIn(now), [p.id]);
+  assert.ok([...world.rows("ann").values()].some((r) => JSON.stringify(r.payload).includes(p.id)), "and they are in the account now");
 });
 
 test("saves made on this device before anybody signed in go to the account that signs in", async () => {
