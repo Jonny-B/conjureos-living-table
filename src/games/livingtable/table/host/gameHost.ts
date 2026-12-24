@@ -139,10 +139,12 @@ function pageHostname(): string {
   }
 }
 
+const bridgeAuth = (): { whoami?: () => Promise<{ signedIn?: boolean }> } | undefined => (globalThis as { __conjureos?: { auth?: { whoami?: () => Promise<{ signedIn?: boolean }> } } }).__conjureos?.auth;
+
 /** The bridge's `whoami`, or null when there is none (outside ConjureOS). */
 async function bridgeWhoami(): Promise<{ signedIn?: boolean } | null> {
   try {
-    const auth = (globalThis as { __conjureos?: { auth?: { whoami?: () => Promise<{ signedIn?: boolean }> } } }).__conjureos?.auth;
+    const auth = bridgeAuth();
     return typeof auth?.whoami === "function" ? await auth.whoami() : null;
   } catch {
     return null;
@@ -227,6 +229,9 @@ export function createGameHost(options: GameHostOptions = {}): GameHost {
 
   const askWho = (): Promise<{ signedIn?: boolean } | null | undefined> => withTimeout((options.whoami ?? bridgeWhoami)(), options.whoamiTimeoutMs ?? 1500, null);
 
+  /** Whether there is anybody to ask who is playing. A ConjureOS without `whoami` never answers, so nothing is held back until it does. */
+  const canAskWho = (): boolean => !!options.whoami || typeof bridgeAuth()?.whoami === "function";
+
   let opened: Promise<TableSession> | null = null;
   let unsubscribeChange: (() => void) | null = null;
   let unsubscribeStatus: (() => void) | null = null;
@@ -308,6 +313,7 @@ export function createGameHost(options: GameHostOptions = {}): GameHost {
 
   /** What an off Continue says, when "no game yet" would not be the truth. */
   function whyOff(): string | null {
+    if (ownerUnknown && !canAskWho()) return null;
     if (ownerUnknown) return signedOut() && storage.ownedCache() ? "Sign in to ConjureOS to go back to your game" : signedOut() ? null : "Waiting to hear who is playing";
     const s = storage.status();
     return s.state === "syncing" && s.lastSyncedAt === null ? "Looking for your saved games" : null;
@@ -318,7 +324,7 @@ export function createGameHost(options: GameHostOptions = {}): GameHost {
     const newest = book.saves.list()[0];
     // Nobody known: an account's game waits for its owner, and a device whose player has not been named waits for the answer. Signed out,
     // with saves that never belonged to an account, there is nobody to keep them from.
-    if (ownerUnknown && !(signedOut() && !storage.ownedCache())) return null;
+    if (ownerUnknown && canAskWho() && !(signedOut() && !storage.ownedCache())) return null;
     if (!newest || options.resume === false || failedResumes.has(newest.id)) return null;
     const play = fromSnapshot(newest.data);
     return play && playableHeroes().includes(play.archetypeId) ? newest.id : null;

@@ -327,6 +327,28 @@ test("signed out: a game made signed out can be continued, one that belongs to a
   assert.equal(later.continueId, null, "an account's game is not continued by whoever opens it signed out");
 });
 
+test("a ConjureOS that cannot say who is playing: the game goes on where it was, on this device only", async () => {
+  const world = accounts();
+  const store = memStore();
+  const page = globalThis as { __conjureos?: unknown };
+  page.__conjureos = { auth: {} };
+  try {
+    const first = make(store, world.server, { whoami: undefined, whoamiAttempts: 1 });
+    const session = await first.open();
+    assert.equal(session.continueOff, null, "nothing saved yet is all there is to say");
+    saveRatCellar(first, session);
+    const again = await make(store, world.server, { whoami: undefined, whoamiAttempts: 1 }).open();
+    assert.ok(again.continueId, "nobody is ever going to answer, so it is not waited for");
+    assert.equal(world.calls, 0, "and nothing is sent to an account nobody named");
+    // One that has it and does not answer is still waited for.
+    page.__conjureos = { auth: { whoami: async () => null } };
+    const waits = await make(store, world.server, { whoami: undefined, whoamiAttempts: 1 }).open();
+    assert.deepEqual([waits.continueId, waits.continueOff], [null, "Waiting to hear who is playing"]);
+  } finally {
+    delete page.__conjureos;
+  }
+});
+
 test("the account is asked for until it answers, not three times and never again", async () => {
   const world = accounts();
   let asked = 0;
